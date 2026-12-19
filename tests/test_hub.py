@@ -154,6 +154,25 @@ class TestHubConnect:
         with pytest.raises(InvalidResponseException):
             await hub.connect()
 
+    @pytest.mark.asyncio
+    async def test_connect_handshake_timeout(self, hub, mock_transport):
+        """A hub that goes silent mid-handshake must not stall connect()."""
+        mock_transport.send = MagicMock()
+        mock_transport.connect = AsyncMock()
+
+        async def hang(*args, **kwargs):
+            await asyncio.Event().wait()
+
+        mock_transport.receive = AsyncMock(side_effect=hang)
+        mock_transport.close = AsyncMock()
+
+        with patch("aiopulse.hub.HANDSHAKE_TIMEOUT", 0.01):
+            with pytest.raises(CannotConnectException):
+                # Test watchdog only: fails fast if connect() has no bound.
+                await asyncio.wait_for(hub.connect(), timeout=2.0)
+        assert hub.handshake.is_set() is False
+        mock_transport.close.assert_awaited_once()
+
 
 class TestHubDisconnect:
     @pytest.mark.asyncio

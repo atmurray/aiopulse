@@ -167,7 +167,15 @@ class Hub(CallbackMixin):
         return None
 
     async def connect(self, host: str | None = None) -> bool:
-        """Try and connect to the hub."""
+        """Try and connect to the hub.
+
+        Raises:
+            errors.CannotConnectException: If the transport cannot connect or
+                the handshake exchange does not complete within
+                HANDSHAKE_TIMEOUT seconds.
+            errors.InvalidResponseException: If the hub returns an unexpected
+                response during the handshake.
+        """
         if host:
             self.host = host
 
@@ -180,55 +188,78 @@ class Hub(CallbackMixin):
             _LOGGER.warning(f"{self.host} Handshake already completed")
             return False
 
-        if self.protocol.is_udp:  # udp
-            # self.protocol.send(const.HEADER + const.COMMAND_DISCOVER)
-            # response = await self.get_response()
-            self.protocol.send(const.HEADER + CommandType.CONNECT.to_bytes(4, "big"))
-            raw_id = await self.get_response(ResponseType.CONNECT.to_bytes(4, "big"))
-        else:  # TCP
-            self.protocol.send(const.HEADER + CommandType.CONNECT.to_bytes(4, "big"))
-            raw_id = await self.get_response(ResponseType.CONNECT.to_bytes(4, "big"))
+        try:
+            async with asyncio.timeout(HANDSHAKE_TIMEOUT):
+                if self.protocol.is_udp:  # udp
+                    # self.protocol.send(const.HEADER + const.COMMAND_DISCOVER)
+                    # response = await self.get_response()
+                    self.protocol.send(
+                        const.HEADER + CommandType.CONNECT.to_bytes(4, "big")
+                    )
+                    raw_id = await self.get_response(
+                        ResponseType.CONNECT.to_bytes(4, "big")
+                    )
+                else:  # TCP
+                    self.protocol.send(
+                        const.HEADER + CommandType.CONNECT.to_bytes(4, "big")
+                    )
+                    raw_id = await self.get_response(
+                        ResponseType.CONNECT.to_bytes(4, "big")
+                    )
 
-        self.id = raw_id[2:].decode("utf-8")
+                self.id = raw_id[2:].decode("utf-8")
 
-        self.protocol.send(const.HEADER + CommandType.LOGIN.to_bytes(4, "big") + raw_id)
-        response = await self.get_response(ResponseType.LOGIN.to_bytes(4, "big"))
+                self.protocol.send(
+                    const.HEADER + CommandType.LOGIN.to_bytes(4, "big") + raw_id
+                )
+                response = await self.get_response(
+                    ResponseType.LOGIN.to_bytes(4, "big")
+                )
 
-        if response[0] != 0:
-            raise errors.InvalidResponseException
+                if response[0] != 0:
+                    raise errors.InvalidResponseException
 
-        self.protocol.send(
-            const.HEADER
-            + CommandType.SETID.to_bytes(4, "big")
-            + bytes.fromhex("05")
-            + self.topic
-            + bytes.fromhex("16000e0001000000000000000c000600120311073816ff9b")
-        )
+                self.protocol.send(
+                    const.HEADER
+                    + CommandType.SETID.to_bytes(4, "big")
+                    + bytes.fromhex("05")
+                    + self.topic
+                    + bytes.fromhex("16000e0001000000000000000c000600120311073816ff9b")
+                )
 
-        response = await self.get_response(ResponseType.SETID.to_bytes(4, "big"))
-        self.response_parse(response)
+                response = await self.get_response(
+                    ResponseType.SETID.to_bytes(4, "big")
+                )
+                self.response_parse(response)
 
-        self.protocol.send(
-            const.HEADER
-            + CommandType.UNKNOWN1.to_bytes(4, "big")
-            + bytes.fromhex("05")
-            + self.topic
-            + bytes.fromhex("1100150002000000000000006002010030ffa9")
-        )
+                self.protocol.send(
+                    const.HEADER
+                    + CommandType.UNKNOWN1.to_bytes(4, "big")
+                    + bytes.fromhex("05")
+                    + self.topic
+                    + bytes.fromhex("1100150002000000000000006002010030ffa9")
+                )
 
-        response = await self.get_response(
-            ResponseType.UNKNOWN1.to_bytes(4, "big")
-            + bytes.fromhex("06")
-            + self.topic
-            + bytes.fromhex("16000f0002000000000000000c000600120311073816ff9d")
-        )
-        self.response_parse(response)
+                response = await self.get_response(
+                    ResponseType.UNKNOWN1.to_bytes(4, "big")
+                    + bytes.fromhex("06")
+                    + self.topic
+                    + bytes.fromhex("16000f0002000000000000000c000600120311073816ff9d")
+                )
+                self.response_parse(response)
 
-        response = await self.get_response(ResponseType.SETID.to_bytes(4, "big"))
-        self.response_parse(response)
+                response = await self.get_response(
+                    ResponseType.SETID.to_bytes(4, "big")
+                )
+                self.response_parse(response)
 
-        _LOGGER.info(f"{self.host}: Handshake complete")
-        self.handshake.set()
+                _LOGGER.info(f"{self.host}: Handshake complete")
+                self.handshake.set()
+        except TimeoutError:
+            await self.disconnect()
+            raise errors.CannotConnectException(
+                f"{self.host}: handshake timed out after {HANDSHAKE_TIMEOUT}s"
+            )
 
         return True
 
