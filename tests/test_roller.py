@@ -256,6 +256,7 @@ class TestRollerHealthUpdater:
             HealthStatus.FAILED,
             HealthStatus.FAILED,
             HealthStatus.OK,
+            HealthStatus.FAILED,
             asyncio.CancelledError,
         ]
 
@@ -272,7 +273,7 @@ class TestRollerHealthUpdater:
         with patch("asyncio.sleep", new=fake_sleep):
             with pytest.raises(asyncio.CancelledError):
                 await roller.health_updater()
-        assert delays == [30, 60, 3600]
+        assert delays == [30, 60, 3600, 30]
 
     @pytest.mark.asyncio
     async def test_skip_cadence(self, roller):
