@@ -10,7 +10,7 @@ from aiopulse.errors import (
     NotRunningException,
 )
 from aiopulse.hub import Hub
-from aiopulse.roller import Roller
+from aiopulse.roller import HealthStatus, Roller
 from aiopulse.room import Room
 from aiopulse.scene import Scene
 from aiopulse.timer import Timer
@@ -21,6 +21,7 @@ __all__ = [
     "Room",
     "Scene",
     "Timer",
+    "HealthStatus",
     "CannotConnectException",
     "NotConnectedException",
     "NotRunningException",

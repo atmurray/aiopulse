@@ -318,3 +318,11 @@ class TestRollerHealthUpdater:
             with pytest.raises(asyncio.CancelledError):
                 await roller.health_updater()
         assert any("health updater stopped" in r.message for r in caplog.records)
+
+
+class TestPackageExports:
+    def test_health_status_exported_from_package_root(self):
+        import aiopulse
+
+        assert aiopulse.HealthStatus is HealthStatus
+        assert "HealthStatus" in aiopulse.__all__
