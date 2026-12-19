@@ -5,6 +5,22 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.6.0] - 2026-12-19
+
+### Changed
+- `Roller.get_health()` returns a `HealthStatus` result (`OK`, `NO_RESPONSE`, `FAILED`, `SKIPPED`) instead of `None`
+- `send_command()` raises `TimeoutError` if the hub handshake does not complete within 30 seconds, or if all acknowledgement retries are exhausted (ack timeouts previously returned silently)
+
+### Removed
+- `Hub.send_healthcheck()` and `Hub.health_lock`, `Roller.health_lock` - replaced by a per-roller `asyncio.Event` response signal
+
+### Fixed
+- `health_updater` task dying permanently on transient hub errors (issue #20)
+- `command_lock` leaked when `protocol.send` raised, freezing all future commands
+- Unbounded `handshake.wait()` in `send_command` could hang callers forever
+- Unbounded TCP `create_connection` could stall the hub reconnect loop
+- Health-check log messages now identify the roller (`host:name: ... roller id`)
+
 ## [0.5.0] - 2026-08-01
 
 ### Changed
