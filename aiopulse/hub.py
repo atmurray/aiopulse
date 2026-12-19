@@ -43,7 +43,6 @@ class Hub(CallbackMixin):
         self.handshake: asyncio.Event = asyncio.Event()
         self.command_lock: asyncio.Lock = asyncio.Lock()
         self._ack_event: asyncio.Event = asyncio.Event()
-        self.health_lock: asyncio.Lock = asyncio.Lock()
         self.response_task: asyncio.Task[None] | None = None
         self.running: bool = False
 
@@ -545,8 +544,6 @@ class Hub(CallbackMixin):
             )
             self.rollers[roller_id].health_updated()
             self.rollers[roller_id].notify_callback()
-        if self.health_lock.locked():
-            self.health_lock.release()
 
     def response_discover(self, message: bytes) -> None:
         """Receive after discover broadcast packet."""
@@ -756,23 +753,6 @@ class Hub(CallbackMixin):
             raise TimeoutError(
                 f"{self.host}: command timed out after {retries} attempts"
             )
-
-    async def send_healthcheck(
-        self, command: bytes, message_type: bytes, message: bytes
-    ) -> None:
-        """Send payload to the hub."""
-        await self.health_lock.acquire()
-
-        await self.send_command(command, message_type, message)
-
-        try:
-            await asyncio.wait_for(self.health_lock.acquire(), timeout=5.0)
-
-        except TimeoutError:
-            _LOGGER.warning(f"{self.host}: Health-check timed out.")
-
-        if self.health_lock.locked():
-            self.health_lock.release()
 
     async def run(self) -> None:
         """Start hub by connecting then awaiting for messages.

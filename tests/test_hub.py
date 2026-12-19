@@ -701,28 +701,6 @@ class TestHubSendCommand:
         assert not hub.command_lock.locked()
 
 
-class TestHubSendHealthcheck:
-    @pytest.mark.asyncio
-    async def test_send_healthcheck(self, hub, mock_transport):
-        hub.running = True
-        hub.handshake.set()
-        hub.send_command = AsyncMock()
-        hub.health_lock = asyncio.Lock()
-
-        async def release_health():
-            hub.health_lock.release()
-            return True
-
-        with patch.object(hub.health_lock, "acquire") as mock_acquire:
-            mock_acquire.side_effect = [True, TimeoutError]
-            await hub.send_healthcheck(
-                CommandType.GET_HEALTH.to_bytes(4, "big"),
-                bytes.fromhex("2A01"),
-                b"\x00" * 10,
-            )
-            hub.send_command.assert_awaited_once()
-
-
 class TestHubRunStop:
     @pytest.mark.asyncio
     async def test_run_already_running(self, hub):

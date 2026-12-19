@@ -3,7 +3,27 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
-from aiopulse.roller import Roller
+import aiopulse.utils as utils
+from aiopulse.roller import HealthStatus, Roller
+
+
+def build_health_response(roller_id: int) -> bytes:
+    """Build a response_rollerhealth payload for the given roller id."""
+    return (
+        b"\x00" * 12
+        + utils.pack_int(roller_id, 6)
+        + b"A"
+        + b"\x00" * 4
+        + b"B"
+        + b"\x00" * 4
+        + b"C"
+        + b"\x00" * 4
+        + b"\x00" * 3
+        + b"\x0a"
+        + b"\x00"
+        + b"\x00" * 8
+        + b"\x00\x00"
+    )
 
 
 class TestRoller:
@@ -16,9 +36,9 @@ class TestRoller:
 
     @pytest.fixture
     def roller(self, hub_mock):
+        hub_mock.command_lock = asyncio.Lock()
         r = Roller(hub_mock, 123)
-        r.health_task = MagicMock()  # prevent actual health updater from running
-        r.health_lock = asyncio.Lock()
+        r.health_task = MagicMock()
         yield r
 
     def test_init(self, roller):
@@ -103,24 +123,96 @@ class TestRoller:
         roller.hub.send_command.assert_awaited_once()
 
     @pytest.mark.asyncio
-    async def test_get_health(self, roller):
-        roller.hub.send_healthcheck = AsyncMock()
-        await roller.get_health()
-        roller.hub.send_healthcheck.assert_awaited_once()
-
-    def test_health_updated_releases_lock(self, roller):
-        async def do_test():
-            await roller.health_lock.acquire()
+    async def test_get_health_ok(self, roller):
+        async def respond(*args, **kwargs):
             roller.health_updated()
-            assert not roller.health_lock.locked()
 
-        asyncio.run(do_test())
+        roller.hub.send_command = AsyncMock(side_effect=respond)
+        status = await roller.get_health()
+        assert status is HealthStatus.OK
 
-    def test_health_updated_no_lock(self, roller):
+    @pytest.mark.asyncio
+    async def test_get_health_failed_on_oserror(self, roller):
+        roller.hub.send_command = AsyncMock(
+            side_effect=OSError("[Errno 113] Host is unreachable")
+        )
+        status = await roller.get_health()
+        assert status is HealthStatus.FAILED
+
+    @pytest.mark.asyncio
+    async def test_get_health_no_response(self, roller):
+        roller.hub.send_command = AsyncMock()
+        with patch("aiopulse.roller.HEALTH_RESPONSE_TIMEOUT", 0.01):
+            status = await roller.get_health()
+        assert status is HealthStatus.NO_RESPONSE
+
+    @pytest.mark.asyncio
+    async def test_get_health_skipped(self, roller):
+        roller.hub.send_command = AsyncMock()
+        await roller.hub.command_lock.acquire()
+        try:
+            status = await roller.get_health()
+        finally:
+            roller.hub.command_lock.release()
+        assert status is HealthStatus.SKIPPED
+        roller.hub.send_command.assert_not_awaited()
+
+    def test_health_updated_sets_event(self, roller):
         roller.health_updated()
-        assert not roller.health_lock.locked()
+        assert roller._health_event.is_set()
 
     def test_del_cancels_task(self, roller):
         roller.health_task = MagicMock()
         roller.__del__()
         roller.health_task.cancel.assert_called_once()
+
+
+class TestRollerHealthIntegration:
+    @pytest.mark.asyncio
+    async def test_get_health_two_cycles_full_protocol(self, hub, mock_transport):
+        """Two complete request/response cycles prove no deadlock."""
+        roller = Roller(hub, 123)
+        hub.rollers[roller.id] = roller
+        hub.running = True
+        hub.handshake.set()
+
+        mock_transport.send = MagicMock(
+            side_effect=lambda buffer: (
+                hub.response_rollerhealth(build_health_response(123)),
+                hub.rec_message(b""),
+            )
+        )
+
+        status1 = await roller.get_health()
+        status2 = await roller.get_health()
+        assert status1 is HealthStatus.OK
+        assert status2 is HealthStatus.OK
+        assert roller.battery == 19
+        assert mock_transport.send.call_count == 2
+
+    @pytest.mark.asyncio
+    async def test_get_health_send_raises_then_recovers(self, hub, mock_transport):
+        """Issue #20 scenario: OSError then recovery, lock never leaked."""
+        roller = Roller(hub, 123)
+        hub.rollers[roller.id] = roller
+        hub.running = True
+        hub.handshake.set()
+
+        calls = {"n": 0}
+
+        def flaky_send(buffer):
+            calls["n"] += 1
+            if calls["n"] == 1:
+                raise OSError("[Errno 113] Host is unreachable")
+            hub.response_rollerhealth(build_health_response(123))
+            hub.rec_message(b"")
+
+        mock_transport.send = MagicMock(side_effect=flaky_send)
+
+        status1 = await roller.get_health()
+        assert status1 is HealthStatus.FAILED
+        assert not hub.command_lock.locked()
+
+        status2 = await roller.get_health()
+        assert status2 is HealthStatus.OK
+        assert not hub.command_lock.locked()

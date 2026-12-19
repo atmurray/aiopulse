@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+from enum import Enum
 from typing import TYPE_CHECKING
 
 import aiopulse.utils as utils
@@ -15,6 +16,18 @@ if TYPE_CHECKING:
     from aiopulse.room import Room
 
 _LOGGER = logging.getLogger(__name__)
+
+HEALTH_ACK_TIMEOUT = 2.0
+HEALTH_RESPONSE_TIMEOUT = 30.0
+
+
+class HealthStatus(Enum):
+    """Result of a roller health check."""
+
+    OK = "ok"
+    NO_RESPONSE = "no_response"
+    FAILED = "failed"
+    SKIPPED = "skipped"
 
 
 class Roller(HubEntity):
@@ -37,7 +50,7 @@ class Roller(HubEntity):
         self.closed_percent: int | None = None
         self.flags: int = 0
 
-        self.health_lock = asyncio.Lock()
+        self._health_event = asyncio.Event()
         self.health_task = hub._schedule_callback(self.health_updater)
 
     def __del__(self) -> None:
@@ -47,10 +60,7 @@ class Roller(HubEntity):
 
     def health_updated(self) -> None:
         """Signal that health data has been received."""
-        try:
-            self.health_lock.release()
-        except RuntimeError:
-            pass
+        self._health_event.set()
 
     async def health_updater(self) -> None:
         """Periodically update roller health."""
@@ -59,7 +69,8 @@ class Roller(HubEntity):
         try:
             while running:
                 try:
-                    await asyncio.wait_for(self.health_lock.acquire(), timeout=3600)
+                    self._health_event.clear()
+                    await asyncio.wait_for(self._health_event.wait(), timeout=3600)
                 except TimeoutError:
                     await self.get_health()
                 except asyncio.CancelledError:
@@ -153,8 +164,18 @@ class Roller(HubEntity):
             CommandType.MOVE.to_bytes(4, "big"), bytes.fromhex("2201"), message
         )
 
-    async def get_health(self) -> None:
-        """Request health information from the roller."""
+    async def get_health(self) -> HealthStatus:
+        """Request health information from the roller.
+
+        Returns:
+            Outcome of the health check.
+        """
+        if self.hub.command_lock.locked():
+            _LOGGER.debug(
+                f"{self.hub.host}:{self.name}: health check skipped for "
+                f"roller {self.id}, command in flight"
+            )
+            return HealthStatus.SKIPPED
         message = (
             bytes.fromhex("0000000000000101")
             + bytes.fromhex("0600")
@@ -163,6 +184,29 @@ class Roller(HubEntity):
             + bytes.fromhex("ff")
         )
         _LOGGER.info(f"{self.hub.host}:{self.name}: sending health check")
-        await self.hub.send_healthcheck(
-            CommandType.GET_HEALTH.to_bytes(4, "big"), bytes.fromhex("2A01"), message
-        )
+        self._health_event.clear()
+        try:
+            await self.hub.send_command(
+                CommandType.GET_HEALTH.to_bytes(4, "big"),
+                bytes.fromhex("2A01"),
+                message,
+                timeout=HEALTH_ACK_TIMEOUT,
+                retries=1,
+            )
+        except Exception as inst:
+            _LOGGER.warning(
+                f"{self.hub.host}:{self.name}: health check failed for "
+                f"roller {self.id}: {inst}"
+            )
+            return HealthStatus.FAILED
+        try:
+            await asyncio.wait_for(
+                self._health_event.wait(), timeout=HEALTH_RESPONSE_TIMEOUT
+            )
+        except TimeoutError:
+            _LOGGER.warning(
+                f"{self.hub.host}:{self.name}: health check timed out, no "
+                f"response for roller {self.id}"
+            )
+            return HealthStatus.NO_RESPONSE
+        return HealthStatus.OK
