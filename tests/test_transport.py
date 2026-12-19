@@ -270,3 +270,32 @@ class TestHubTransportTcp:
         tcp.protocol = mock_protocol
         tcp.connection_lost(None)
         mock_protocol.connection_lost.assert_called_once_with(None)
+
+
+class TestHubTransportTcpConnect:
+    @pytest.mark.asyncio
+    async def test_connect_success(self):
+        tcp = HubTransportTcp(host="192.168.1.100")
+        with patch.object(asyncio, "get_running_loop") as mock_get_loop:
+            mock_loop = MagicMock()
+            mock_get_loop.return_value = mock_loop
+            mock_loop.create_connection = AsyncMock(
+                return_value=(MagicMock(), MagicMock())
+            )
+            await tcp.connect()
+            mock_loop.create_connection.assert_called_once()
+
+    @pytest.mark.asyncio
+    async def test_connect_timeout(self):
+        tcp = HubTransportTcp(host="192.168.1.100")
+
+        async def hang(*args, **kwargs):
+            await asyncio.Event().wait()
+
+        with patch.object(asyncio, "get_running_loop") as mock_get_loop:
+            mock_loop = MagicMock()
+            mock_get_loop.return_value = mock_loop
+            mock_loop.create_connection = hang
+            with patch("aiopulse.transport.CONNECT_TIMEOUT", 0.01):
+                with pytest.raises(TimeoutError):
+                    await tcp.connect()

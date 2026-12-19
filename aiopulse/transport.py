@@ -11,6 +11,8 @@ from aiopulse.errors import NotConnectedException
 
 _LOGGER = logging.getLogger(__name__)
 
+CONNECT_TIMEOUT = 15.0
+
 
 class HubTransportBase(asyncio.Protocol):
     """Base class for Hub transport implementations."""
@@ -191,9 +193,9 @@ class HubTransportTcp(HubTransportBase):
         self.reader = asyncio.StreamReader()
         self.protocol = asyncio.StreamReaderProtocol(self.reader)
 
-        # The following blocks until a connection is made
-        writetransport, _ = await loop.create_connection(
-            lambda: self, self.host or "", self.port
+        writetransport, _ = await asyncio.wait_for(
+            loop.create_connection(lambda: self, self.host or "", self.port),
+            timeout=CONNECT_TIMEOUT,
         )
         self.transport = writetransport
         self.writer = asyncio.StreamWriter(
