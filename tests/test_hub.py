@@ -642,7 +642,9 @@ class TestHubSendCommand:
         hub.running = True
         hub.handshake.set()
         mock_transport.send = MagicMock(
-            side_effect=lambda buffer: hub.rec_message(b"")
+            side_effect=lambda buffer: asyncio.get_running_loop().call_soon(
+                hub.rec_message, b""
+            )
         )
 
         await hub.send_command(
@@ -659,20 +661,19 @@ class TestHubSendCommand:
         hub.handshake.set()
         mock_transport.send = MagicMock()
 
-        await hub.send_command(
-            CommandType.GET_HUB_INFO.to_bytes(4, "big"),
-            bytes.fromhex("F000"),
-            b"\x00" * 7,
-            timeout=0.01,
-            retries=2,
-        )
+        with pytest.raises(TimeoutError):
+            await hub.send_command(
+                CommandType.GET_HUB_INFO.to_bytes(4, "big"),
+                bytes.fromhex("F000"),
+                b"\x00" * 7,
+                timeout=0.01,
+                retries=2,
+            )
         assert mock_transport.send.call_count == 2
         assert not hub.command_lock.locked()
 
     @pytest.mark.asyncio
-    async def test_send_command_lock_free_after_send_raise(
-        self, hub, mock_transport
-    ):
+    async def test_send_command_lock_free_after_send_raise(self, hub, mock_transport):
         hub.running = True
         hub.handshake.set()
         mock_transport.send = MagicMock(side_effect=OSError("socket dead"))

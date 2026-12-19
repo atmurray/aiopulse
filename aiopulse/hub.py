@@ -725,7 +725,8 @@ class Hub(CallbackMixin):
 
         Raises:
             NotRunningException: If the hub is not running.
-            TimeoutError: If the handshake does not complete in time.
+            TimeoutError: If the handshake does not complete in time or the
+                command is not acknowledged before retries are exhausted.
         """
         if not self.running:
             raise errors.NotRunningException
@@ -752,6 +753,9 @@ class Hub(CallbackMixin):
                     return
                 except TimeoutError:
                     _LOGGER.warning(f"{self.host}: command timed out.")
+            raise TimeoutError(
+                f"{self.host}: command timed out after {retries} attempts"
+            )
 
     async def send_healthcheck(
         self, command: bytes, message_type: bytes, message: bytes
