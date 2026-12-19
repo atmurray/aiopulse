@@ -31,7 +31,7 @@ class Hub(CallbackMixin):
         super().__init__()
         if loop is not None:
             warnings.warn(
-                "loop parameter is deprecated and will be removed in v0.6.0",
+                "loop parameter is deprecated and will be removed in a future release",
                 DeprecationWarning,
                 stacklevel=2,
             )

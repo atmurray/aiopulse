@@ -10,6 +10,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Changed
 - `Roller.get_health()` returns a `HealthStatus` result (`OK`, `NO_RESPONSE`, `FAILED`, `SKIPPED`) instead of `None`
 - `send_command()` raises `TimeoutError` if the hub handshake does not complete within 30 seconds, or if all acknowledgement retries are exhausted (ack timeouts previously returned silently)
+- Deprecated `loop` parameter removal deferred to a future release (previously announced for 0.6.0)
 
 ### Removed
 - `Hub.send_healthcheck()` and `Hub.health_lock`, `Roller.health_lock` - replaced by a per-roller `asyncio.Event` response signal
@@ -33,7 +34,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Organized protocol constants with enums
 
 ### Deprecated
-- `loop` parameter in Hub.__init__() and Hub.discover() - will be removed in v0.6.0
+- `loop` parameter in Hub.__init__() and Hub.discover() - will be removed in a future release
 
 ### Fixed
 - Duplicate InvalidResponseException catch in hub.py
