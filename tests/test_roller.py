@@ -132,6 +132,21 @@ class TestRoller:
         assert status is HealthStatus.OK
 
     @pytest.mark.asyncio
+    async def test_get_health_log_includes_roller_id(self, roller, caplog):
+        import logging
+
+        async def respond(*args, **kwargs):
+            roller.health_updated()
+
+        roller.hub.send_command = AsyncMock(side_effect=respond)
+        with caplog.at_level(logging.INFO):
+            status = await roller.get_health()
+        assert status is HealthStatus.OK
+        assert any(
+            "sending health check for roller 123" in r.message for r in caplog.records
+        )
+
+    @pytest.mark.asyncio
     async def test_get_health_failed_on_oserror(self, roller):
         roller.hub.send_command = AsyncMock(
             side_effect=OSError("[Errno 113] Host is unreachable")
