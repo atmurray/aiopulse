@@ -216,3 +216,104 @@ class TestRollerHealthIntegration:
         status2 = await roller.get_health()
         assert status2 is HealthStatus.OK
         assert not hub.command_lock.locked()
+
+
+class TestRollerHealthUpdater:
+    @pytest.fixture
+    def roller(self):
+        hub_mock = MagicMock()
+        hub_mock.host = "192.168.1.100"
+        hub_mock.command_lock = asyncio.Lock()
+        hub_mock._schedule_callback = MagicMock(return_value=MagicMock())
+        r = Roller(hub_mock, 123)
+        r.health_task = MagicMock()
+        yield r
+
+    @pytest.mark.asyncio
+    async def test_backoff_progression(self, roller):
+        delays = []
+        call = {"n": 0}
+
+        async def fake_get_health():
+            call["n"] += 1
+            if call["n"] >= 4:
+                raise asyncio.CancelledError
+            return HealthStatus.FAILED
+
+        async def fake_sleep(delay):
+            delays.append(delay)
+
+        roller.get_health = fake_get_health
+        with patch("asyncio.sleep", new=fake_sleep):
+            with pytest.raises(asyncio.CancelledError):
+                await roller.health_updater()
+        assert delays == [30, 60, 120]
+
+    @pytest.mark.asyncio
+    async def test_interval_resets_on_ok(self, roller):
+        delays = []
+        statuses = [
+            HealthStatus.FAILED,
+            HealthStatus.FAILED,
+            HealthStatus.OK,
+            asyncio.CancelledError,
+        ]
+
+        async def fake_get_health():
+            result = statuses.pop(0)
+            if isinstance(result, type) and issubclass(result, BaseException):
+                raise result()
+            return result
+
+        async def fake_sleep(delay):
+            delays.append(delay)
+
+        roller.get_health = fake_get_health
+        with patch("asyncio.sleep", new=fake_sleep):
+            with pytest.raises(asyncio.CancelledError):
+                await roller.health_updater()
+        assert delays == [30, 60, 3600]
+
+    @pytest.mark.asyncio
+    async def test_skip_cadence(self, roller):
+        delays = []
+
+        async def fake_get_health():
+            if delays:
+                raise asyncio.CancelledError
+            return HealthStatus.SKIPPED
+
+        async def fake_sleep(delay):
+            delays.append(delay)
+
+        roller.get_health = fake_get_health
+        with patch("asyncio.sleep", new=fake_sleep):
+            with pytest.raises(asyncio.CancelledError):
+                await roller.health_updater()
+        assert delays == [60]
+
+    @pytest.mark.asyncio
+    async def test_cancel_propagates(self, roller):
+        async def block_forever():
+            await asyncio.Event().wait()
+
+        roller.get_health = block_forever
+        task = asyncio.create_task(roller.health_updater())
+        await asyncio.sleep(0)
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+        assert task.cancelled()
+
+    @pytest.mark.asyncio
+    async def test_logs_stopped(self, roller, caplog):
+        import logging
+
+        async def fake_get_health():
+            raise asyncio.CancelledError
+
+        roller.get_health = fake_get_health
+        with caplog.at_level(logging.INFO):
+            with pytest.raises(asyncio.CancelledError):
+                await roller.health_updater()
+        assert any("health updater stopped" in r.message for r in caplog.records)

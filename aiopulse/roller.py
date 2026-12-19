@@ -19,6 +19,10 @@ _LOGGER = logging.getLogger(__name__)
 
 HEALTH_ACK_TIMEOUT = 2.0
 HEALTH_RESPONSE_TIMEOUT = 30.0
+HEALTH_INTERVAL = 3600
+HEALTH_RETRY_MIN = 30
+HEALTH_RETRY_MAX = 3600
+HEALTH_SKIP_RETRY = 60
 
 
 class HealthStatus(Enum):
@@ -63,25 +67,29 @@ class Roller(HubEntity):
         self._health_event.set()
 
     async def health_updater(self) -> None:
-        """Periodically update roller health."""
-        await self.get_health()
-        running = True
+        """Periodically update roller health until cancelled."""
+        consecutive_failures = 0
         try:
-            while running:
-                try:
-                    self._health_event.clear()
-                    await asyncio.wait_for(self._health_event.wait(), timeout=3600)
-                except TimeoutError:
-                    await self.get_health()
-                except asyncio.CancelledError:
-                    running = False
-        except Exception as inst:
-            _LOGGER.error(
-                f"{self.hub.host}:{self.name}: health updater "
-                f"unhandled exception: {inst}"
-            )
-        _LOGGER.info(f"{self.hub.host}:{self.name}: health updater stopped")
-        running = False
+            while True:
+                status = await self.get_health()
+                if status is HealthStatus.OK:
+                    consecutive_failures = 0
+                    delay = HEALTH_INTERVAL
+                elif status is HealthStatus.SKIPPED:
+                    delay = HEALTH_SKIP_RETRY
+                else:
+                    consecutive_failures += 1
+                    delay = min(
+                        HEALTH_RETRY_MIN * 2 ** (consecutive_failures - 1),
+                        HEALTH_RETRY_MAX,
+                    )
+                    _LOGGER.debug(
+                        f"{self.hub.host}:{self.name}: next health check in "
+                        f"{delay}s (attempt {consecutive_failures})"
+                    )
+                await asyncio.sleep(delay)
+        finally:
+            _LOGGER.info(f"{self.hub.host}:{self.name}: health updater stopped")
 
     def __str__(self) -> str:
         """Returns string representation of roller."""
