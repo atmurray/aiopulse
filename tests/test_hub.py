@@ -530,14 +530,9 @@ class TestHubRecMessage:
             hub.rec_message(b"\x06" + b"WrongTopic" + b"\x00" * 10)
 
     def test_rec_message_acknowledgement(self, hub):
-        hub.command_lock = asyncio.Lock()
-
-        async def do_test():
-            await hub.command_lock.acquire()
-            hub.rec_message(b"")
-            assert not hub.command_lock.locked()
-
-        asyncio.run(do_test())
+        assert not hub._ack_event.is_set()
+        hub.rec_message(b"")
+        assert hub._ack_event.is_set()
 
     def test_rec_message_known_type(self, hub):
         message = (
@@ -646,11 +641,9 @@ class TestHubSendCommand:
     async def test_send_command_success(self, hub, mock_transport):
         hub.running = True
         hub.handshake.set()
-        mock_transport.send = MagicMock()
-        hub.command_lock = MagicMock(spec=asyncio.Lock)
-        hub.command_lock.acquire = AsyncMock(side_effect=[None, None])
-        hub.command_lock.locked = MagicMock(return_value=False)
-        hub.command_lock.release = MagicMock()
+        mock_transport.send = MagicMock(
+            side_effect=lambda buffer: hub.rec_message(b"")
+        )
 
         await hub.send_command(
             CommandType.GET_HUB_INFO.to_bytes(4, "big"),
@@ -658,25 +651,13 @@ class TestHubSendCommand:
             b"\x00" * 7,
         )
         assert mock_transport.send.call_count == 1
+        assert not hub.command_lock.locked()
 
     @pytest.mark.asyncio
-    async def test_send_command_timeout(self, hub, mock_transport):
+    async def test_send_command_timeout_retries(self, hub, mock_transport):
         hub.running = True
         hub.handshake.set()
         mock_transport.send = MagicMock()
-        hub.command_lock = MagicMock(spec=asyncio.Lock)
-
-        call_count = [0]
-
-        async def mock_acquire():
-            call_count[0] += 1
-            if call_count[0] == 1:
-                return
-            raise TimeoutError()
-
-        hub.command_lock.acquire = AsyncMock(side_effect=mock_acquire)
-        hub.command_lock.locked = MagicMock(return_value=True)
-        hub.command_lock.release = MagicMock()
 
         await hub.send_command(
             CommandType.GET_HUB_INFO.to_bytes(4, "big"),
@@ -686,6 +667,37 @@ class TestHubSendCommand:
             retries=2,
         )
         assert mock_transport.send.call_count == 2
+        assert not hub.command_lock.locked()
+
+    @pytest.mark.asyncio
+    async def test_send_command_lock_free_after_send_raise(
+        self, hub, mock_transport
+    ):
+        hub.running = True
+        hub.handshake.set()
+        mock_transport.send = MagicMock(side_effect=OSError("socket dead"))
+
+        with pytest.raises(OSError):
+            await hub.send_command(
+                CommandType.GET_HUB_INFO.to_bytes(4, "big"),
+                bytes.fromhex("F000"),
+                b"\x00" * 7,
+            )
+        assert not hub.command_lock.locked()
+
+    @pytest.mark.asyncio
+    async def test_send_command_handshake_timeout(self, hub, mock_transport):
+        hub.running = True
+        hub.handshake.clear()
+
+        with patch("aiopulse.hub.HANDSHAKE_TIMEOUT", 0.01):
+            with pytest.raises(TimeoutError):
+                await hub.send_command(
+                    CommandType.GET_HUB_INFO.to_bytes(4, "big"),
+                    bytes.fromhex("F000"),
+                    b"\x00" * 7,
+                )
+        assert not hub.command_lock.locked()
 
 
 class TestHubSendHealthcheck:

@@ -16,6 +16,8 @@ from aiopulse.const import CommandType, ResponseType
 
 _LOGGER = logging.getLogger(__name__)
 
+HANDSHAKE_TIMEOUT = 30.0
+
 
 class Hub(CallbackMixin):
     """Representation of an Acmeda Pulse Hub."""
@@ -40,6 +42,7 @@ class Hub(CallbackMixin):
         self.sequence: int = 4
         self.handshake: asyncio.Event = asyncio.Event()
         self.command_lock: asyncio.Lock = asyncio.Lock()
+        self._ack_event: asyncio.Event = asyncio.Event()
         self.health_lock: asyncio.Lock = asyncio.Lock()
         self.response_task: asyncio.Task[None] | None = None
         self.running: bool = False
@@ -622,8 +625,7 @@ class Hub(CallbackMixin):
                 )
         else:
             """message is the acknowledgement of a command"""
-            if self.command_lock.locked():
-                self.command_lock.release()
+            self._ack_event.set()
 
     respmap = {
         22: Receiver("ping", rec_ping),
@@ -712,34 +714,44 @@ class Hub(CallbackMixin):
         timeout: float = 3.0,
         retries: int = 3,
     ) -> None:
-        """Send payload to the hub."""
+        """Send payload to the hub and wait for its acknowledgement.
+
+        Args:
+            command: Command identifier bytes.
+            message_type: Message type bytes.
+            message: Message payload.
+            timeout: Seconds to wait for each acknowledgement.
+            retries: Maximum number of send attempts.
+
+        Raises:
+            NotRunningException: If the hub is not running.
+            TimeoutError: If the handshake does not complete in time.
+        """
         if not self.running:
             raise errors.NotRunningException
-        await self.handshake.wait()
+        try:
+            await asyncio.wait_for(self.handshake.wait(), timeout=HANDSHAKE_TIMEOUT)
+        except TimeoutError:
+            _LOGGER.warning(f"{self.host}: Handshake not complete, command aborted")
+            raise
         data = message_type + utils.pack_int(self.sequence, 2) + message
         checksum = bytes([sum(data) & 0xFF])
         self.sequence += 2
         command_header = const.HEADER + command + bytes.fromhex("05") + self.topic
-        length = len(data) + 1  # bytes.fromhex('0C00')
+        length = len(data) + 1
         buffer = command_header + utils.pack_int(length, 2) + data + checksum
         _LOGGER.debug(f"{self.host}: Sending buffer {buffer.hex()}")
 
-        await self.command_lock.acquire()
-
-        attempt = 0
-        while attempt < retries:
-            self.protocol.send(buffer)
-
-            try:
-                await asyncio.wait_for(self.command_lock.acquire(), timeout=timeout)
-                _LOGGER.info(f"{self.host}: command successful.")
-                break
-            except TimeoutError:
-                attempt += 1
-                _LOGGER.warning(f"{self.host}: command timed out.")
-
-        if self.command_lock.locked():
-            self.command_lock.release()
+        async with self.command_lock:
+            self._ack_event.clear()
+            for _attempt in range(retries):
+                self.protocol.send(buffer)
+                try:
+                    await asyncio.wait_for(self._ack_event.wait(), timeout=timeout)
+                    _LOGGER.info(f"{self.host}: command successful.")
+                    return
+                except TimeoutError:
+                    _LOGGER.warning(f"{self.host}: command timed out.")
 
     async def send_healthcheck(
         self, command: bytes, message_type: bytes, message: bytes
