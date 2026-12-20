@@ -11,7 +11,7 @@ from typing import Any
 import aiopulse
 
 logging.basicConfig()
-_LOGGER = logging.getLogger("aiopulse.hub")
+_LOGGER = logging.getLogger("aiopulse")
 
 
 async def discover(prompt: "HubPrompt") -> None:
