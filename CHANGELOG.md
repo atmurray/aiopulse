@@ -8,14 +8,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [0.6.0] - 2026-12-19
 
 ### Changed
-- `Roller.get_health()` returns a `HealthStatus` result (`OK`, `NO_RESPONSE`, `FAILED`, `SKIPPED`) instead of `None`
+- `Roller.get_health()` returns a `HealthStatus` result (`OK`, `NO_RESPONSE`, `FAILED`) instead of `None`
 - `send_command()` raises `TimeoutError` if the hub handshake does not complete within 30 seconds, or if all acknowledgement retries are exhausted (ack timeouts previously returned silently)
 - Deprecated `loop` parameter removal deferred to a future release (previously announced for 0.6.0)
 
 ### Removed
 - `Hub.send_healthcheck()` and `Hub.health_lock`, `Roller.health_lock` - replaced by a per-roller `asyncio.Event` response signal
+- `HealthStatus.SKIPPED` - health checks queue behind in-flight commands instead of skipping
 
 ### Fixed
+- Health checks were serialized one roller per minute by a skip gate that treated sibling health sends as user commands; they now run concurrently per roller (shared ack pipeline, parallel data responses)
 - `health_updater` task dying permanently on transient hub errors (issue #20)
 - `command_lock` leaked when `protocol.send` raised, freezing all future commands
 - Unbounded `handshake.wait()` in `send_command` could hang callers forever

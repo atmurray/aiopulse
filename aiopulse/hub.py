@@ -744,6 +744,12 @@ class Hub(CallbackMixin):
     ) -> None:
         """Send payload to the hub and wait for its acknowledgement.
 
+        One unacked command at a time: this call returns once the hub has
+        acknowledged the command (or an ack timeout / retry exhaustion).
+        Data responses arrive asynchronously and correlate by message type
+        and id (e.g. roller id), so callers send the next command as soon as
+        the ack arrives rather than waiting for responses here.
+
         Args:
             command: Command identifier bytes.
             message_type: Message type bytes.
@@ -753,8 +759,8 @@ class Hub(CallbackMixin):
 
         Raises:
             NotRunningException: If the hub is not running.
-            TimeoutError: If the handshake does not complete in time or the
-                command is not acknowledged before retries are exhausted.
+            TimeoutError: If the handshake does not complete in time, or if
+                all acknowledgement retries are exhausted.
         """
         if not self.running:
             raise errors.NotRunningException

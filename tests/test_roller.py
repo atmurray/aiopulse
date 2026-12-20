@@ -161,17 +161,6 @@ class TestRoller:
             status = await roller.get_health()
         assert status is HealthStatus.NO_RESPONSE
 
-    @pytest.mark.asyncio
-    async def test_get_health_skipped(self, roller):
-        roller.hub.send_command = AsyncMock()
-        await roller.hub.command_lock.acquire()
-        try:
-            status = await roller.get_health()
-        finally:
-            roller.hub.command_lock.release()
-        assert status is HealthStatus.SKIPPED
-        roller.hub.send_command.assert_not_awaited()
-
     def test_health_updated_sets_event(self, roller):
         roller.health_updated()
         assert roller._health_event.is_set()
@@ -232,6 +221,46 @@ class TestRollerHealthIntegration:
         assert status2 is HealthStatus.OK
         assert not hub.command_lock.locked()
 
+    @pytest.mark.asyncio
+    async def test_get_health_parallel_checks(self, hub, mock_transport):
+        """Two concurrent health checks both send and both succeed (barrier).
+
+        The stub acks each send after 20ms and withholds both
+        response_rollerhealth emissions until BOTH sends are received. If the
+        second check is skipped (the old behavior), only one send ever
+        happens, the barrier never releases, and this test fails.
+        """
+        roller1 = Roller(hub, 123)
+        roller2 = Roller(hub, 456)
+        hub.rollers[roller1.id] = roller1
+        hub.rollers[roller2.id] = roller2
+        hub.running = True
+        hub.handshake.set()
+
+        sends_seen = {"n": 0}
+        loop = asyncio.get_running_loop()
+
+        def on_send(buffer: bytes) -> None:
+            sends_seen["n"] += 1
+
+            def ack_and_maybe_respond() -> None:
+                hub.rec_message(b"")
+                if sends_seen["n"] == 2:
+                    hub.response_rollerhealth(build_health_response(123))
+                    hub.response_rollerhealth(build_health_response(456))
+
+            loop.call_later(0.02, ack_and_maybe_respond)
+
+        mock_transport.send = MagicMock(side_effect=on_send)
+
+        with patch("aiopulse.roller.HEALTH_RESPONSE_TIMEOUT", 0.5):
+            results = await asyncio.wait_for(
+                asyncio.gather(roller1.get_health(), roller2.get_health()),
+                timeout=5.0,
+            )
+        assert results == [HealthStatus.OK, HealthStatus.OK]
+        assert sends_seen["n"] == 2
+
 
 class TestRollerHealthUpdater:
     @pytest.fixture
@@ -289,24 +318,6 @@ class TestRollerHealthUpdater:
             with pytest.raises(asyncio.CancelledError):
                 await roller.health_updater()
         assert delays == [30, 60, 3600, 30]
-
-    @pytest.mark.asyncio
-    async def test_skip_cadence(self, roller):
-        delays = []
-
-        async def fake_get_health():
-            if delays:
-                raise asyncio.CancelledError
-            return HealthStatus.SKIPPED
-
-        async def fake_sleep(delay):
-            delays.append(delay)
-
-        roller.get_health = fake_get_health
-        with patch("asyncio.sleep", new=fake_sleep):
-            with pytest.raises(asyncio.CancelledError):
-                await roller.health_updater()
-        assert delays == [60]
 
     @pytest.mark.asyncio
     async def test_cancel_propagates(self, roller):

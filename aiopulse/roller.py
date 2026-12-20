@@ -22,7 +22,6 @@ HEALTH_RESPONSE_TIMEOUT = 30.0
 HEALTH_INTERVAL = 3600
 HEALTH_RETRY_MIN = 30
 HEALTH_RETRY_MAX = 3600
-HEALTH_SKIP_RETRY = 60
 
 
 class HealthStatus(Enum):
@@ -31,7 +30,6 @@ class HealthStatus(Enum):
     OK = "ok"
     NO_RESPONSE = "no_response"
     FAILED = "failed"
-    SKIPPED = "skipped"
 
 
 class Roller(HubEntity):
@@ -75,8 +73,6 @@ class Roller(HubEntity):
                 if status is HealthStatus.OK:
                     consecutive_failures = 0
                     delay = HEALTH_INTERVAL
-                elif status is HealthStatus.SKIPPED:
-                    delay = HEALTH_SKIP_RETRY
                 else:
                     consecutive_failures += 1
                     delay = min(
@@ -178,12 +174,6 @@ class Roller(HubEntity):
         Returns:
             Outcome of the health check.
         """
-        if self.hub.command_lock.locked():
-            _LOGGER.debug(
-                f"{self.hub.host}:{self.name}: health check skipped for "
-                f"roller {self.id}, command in flight"
-            )
-            return HealthStatus.SKIPPED
         message = (
             bytes.fromhex("0000000000000101")
             + bytes.fromhex("0600")
