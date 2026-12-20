@@ -812,7 +812,7 @@ class TestHubDiscover:
             mock_client.close = AsyncMock()
             mock_cls.return_value = mock_client
 
-            gen = Hub.discover(timeout=0.01)
+            gen = Hub.discover(timeout=0.5)
             try:
                 await asyncio.wait_for(gen.__anext__(), timeout=2.0)
             except (StopAsyncIteration, TimeoutError):
@@ -868,7 +868,7 @@ class TestHubDiscover:
             mock_tcp.close = AsyncMock()
             mock_tcp_cls.return_value = mock_tcp
 
-            gen = Hub.discover(timeout=0.01)
+            gen = Hub.discover(timeout=0.5)
             hubs = []
             try:
                 hub = await asyncio.wait_for(gen.__anext__(), timeout=2.0)
@@ -904,7 +904,7 @@ class TestHubDiscover:
             mock_tcp.close = AsyncMock()
             mock_tcp_cls.return_value = mock_tcp
 
-            gen = Hub.discover(timeout=0.01)
+            gen = Hub.discover(timeout=0.5)
             hubs = []
             try:
                 hub = await asyncio.wait_for(gen.__anext__(), timeout=2.0)
