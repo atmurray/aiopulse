@@ -53,6 +53,7 @@ class Roller(HubEntity):
         self.flags: int = 0
 
         self._health_event = asyncio.Event()
+        self._check_seq = 0
         self.health_task = hub._schedule_callback(self.health_updater)
 
     def __del__(self) -> None:
@@ -62,6 +63,10 @@ class Roller(HubEntity):
 
     def health_updated(self) -> None:
         """Signal that health data has been received."""
+        _LOGGER.debug(
+            f"{self.hub.host}:{self.name}: health response received for "
+            f"roller {self.id} (check #{self._check_seq})"
+        )
         self._health_event.set()
 
     async def health_updater(self) -> None:
@@ -174,6 +179,8 @@ class Roller(HubEntity):
         Returns:
             Outcome of the health check.
         """
+        self._check_seq += 1
+        check_seq = self._check_seq
         message = (
             bytes.fromhex("0000000000000101")
             + bytes.fromhex("0600")
@@ -183,7 +190,7 @@ class Roller(HubEntity):
         )
         _LOGGER.info(
             f"{self.hub.host}:{self.name}: sending health check for "
-            f"roller {self.id}"
+            f"roller {self.id} (check #{check_seq})"
         )
         self._health_event.clear()
         try:
@@ -197,7 +204,7 @@ class Roller(HubEntity):
         except Exception as inst:
             _LOGGER.warning(
                 f"{self.hub.host}:{self.name}: health check failed for "
-                f"roller {self.id}: {inst}"
+                f"roller {self.id} (check #{check_seq}): {inst}"
             )
             return HealthStatus.FAILED
         try:
@@ -207,7 +214,7 @@ class Roller(HubEntity):
         except TimeoutError:
             _LOGGER.warning(
                 f"{self.hub.host}:{self.name}: health check timed out, no "
-                f"response for roller {self.id}"
+                f"response for roller {self.id} (check #{check_seq})"
             )
             return HealthStatus.NO_RESPONSE
         return HealthStatus.OK
