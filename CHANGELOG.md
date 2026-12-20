@@ -18,6 +18,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 - Health checks were serialized one roller per minute by a skip gate that treated sibling health sends as user commands; they now run concurrently per roller (shared ack pipeline, parallel data responses)
+- Health-check response window widened to 90 seconds: the hub answers `GET_HEALTH` serially over its per-blind RF link at up to tens of seconds per blind, so 30 seconds could not cover a multi-blind round
 - `health_updater` task dying permanently on transient hub errors (issue #20)
 - `command_lock` leaked when `protocol.send` raised, freezing all future commands
 - Unbounded `handshake.wait()` in `send_command` could hang callers forever

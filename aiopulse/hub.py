@@ -775,15 +775,15 @@ class Hub(CallbackMixin):
         command_header = const.HEADER + command + bytes.fromhex("05") + self.topic
         length = len(data) + 1
         buffer = command_header + utils.pack_int(length, 2) + data + checksum
-        _LOGGER.debug(f"{self.host}: Sending buffer {buffer.hex()}")
 
         async with self.command_lock:
             self._ack_event.clear()
             for _attempt in range(retries):
+                _LOGGER.debug(f"{self.host}: Sending buffer {buffer.hex()}")
                 self.protocol.send(buffer)
                 try:
                     await asyncio.wait_for(self._ack_event.wait(), timeout=timeout)
-                    _LOGGER.info(f"{self.host}: command successful.")
+                    _LOGGER.info(f"{self.host}: command {command.hex()} successful.")
                     return
                 except TimeoutError:
                     _LOGGER.warning(f"{self.host}: command timed out.")
