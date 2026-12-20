@@ -741,6 +741,7 @@ class Hub(CallbackMixin):
         message: bytes,
         timeout: float = 3.0,
         retries: int = 3,
+        label: str | None = None,
     ) -> None:
         """Send payload to the hub and wait for its acknowledgement.
 
@@ -756,6 +757,8 @@ class Hub(CallbackMixin):
             message: Message payload.
             timeout: Seconds to wait for each acknowledgement.
             retries: Maximum number of send attempts.
+            label: Description logged at the wire-send moment, once the
+                command has the wire (i.e. after any previous command's ack).
 
         Raises:
             NotRunningException: If the hub is not running.
@@ -779,6 +782,8 @@ class Hub(CallbackMixin):
         async with self.command_lock:
             self._ack_event.clear()
             for _attempt in range(retries):
+                if label:
+                    _LOGGER.info(f"{self.host}:{label}")
                 _LOGGER.debug(f"{self.host}: Sending buffer {buffer.hex()}")
                 self.protocol.send(buffer)
                 try:

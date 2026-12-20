@@ -188,10 +188,6 @@ class Roller(HubEntity):
             + bytes.fromhex("410201000E4202010004")
             + bytes.fromhex("ff")
         )
-        _LOGGER.info(
-            f"{self.hub.host}:{self.name}: sending health check for "
-            f"roller {self.id} (check #{check_seq})"
-        )
         self._health_event.clear()
         try:
             await self.hub.send_command(
@@ -200,6 +196,10 @@ class Roller(HubEntity):
                 message,
                 timeout=HEALTH_ACK_TIMEOUT,
                 retries=1,
+                label=(
+                    f"{self.name}: sending health check for "
+                    f"roller {self.id} (check #{check_seq})"
+                ),
             )
         except Exception as inst:
             _LOGGER.warning(

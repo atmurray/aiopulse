@@ -1,4 +1,5 @@
 import asyncio
+import logging
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
@@ -132,19 +133,15 @@ class TestRoller:
         assert status is HealthStatus.OK
 
     @pytest.mark.asyncio
-    async def test_get_health_log_includes_roller_id(self, roller, caplog):
-        import logging
-
+    async def test_get_health_log_includes_roller_id(self, roller):
         async def respond(*args, **kwargs):
             roller.health_updated()
 
         roller.hub.send_command = AsyncMock(side_effect=respond)
-        with caplog.at_level(logging.INFO):
-            status = await roller.get_health()
+        status = await roller.get_health()
         assert status is HealthStatus.OK
-        assert any(
-            "sending health check for roller 123" in r.message for r in caplog.records
-        )
+        label = roller.hub.send_command.await_args.kwargs["label"]
+        assert "sending health check for roller 123" in label
 
     @pytest.mark.asyncio
     async def test_get_health_failed_on_oserror(self, roller):
@@ -222,13 +219,13 @@ class TestRollerHealthIntegration:
         assert not hub.command_lock.locked()
 
     @pytest.mark.asyncio
-    async def test_get_health_parallel_checks(self, hub, mock_transport):
-        """Two concurrent health checks both send and both succeed (barrier).
+    async def test_get_health_sends_wait_for_ack(self, hub, mock_transport):
+        """One unacked health check at a time: each send waits for the
+        previous ack ("command successful"), not the previous data response.
 
-        The stub acks each send after 20ms and withholds both
-        response_rollerhealth emissions until BOTH sends are received. If the
-        second check is skipped (the old behavior), only one send ever
-        happens, the barrier never releases, and this test fails.
+        The stub delays each ack 50ms and each data response 300ms. The
+        second check's wire send must come after the first ack and before
+        the first response.
         """
         roller1 = Roller(hub, 123)
         roller2 = Roller(hub, 456)
@@ -237,29 +234,77 @@ class TestRollerHealthIntegration:
         hub.running = True
         hub.handshake.set()
 
-        sends_seen = {"n": 0}
+        timeline: list[str] = []
+        sends = {"n": 0}
         loop = asyncio.get_running_loop()
 
         def on_send(buffer: bytes) -> None:
-            sends_seen["n"] += 1
+            sends["n"] += 1
+            which = sends["n"]
+            timeline.append(f"send{which}")
 
-            def ack_and_maybe_respond() -> None:
+            def ack(which: int = which) -> None:
+                timeline.append(f"ack{which}")
                 hub.rec_message(b"")
-                if sends_seen["n"] == 2:
-                    hub.response_rollerhealth(build_health_response(123))
-                    hub.response_rollerhealth(build_health_response(456))
 
-            loop.call_later(0.02, ack_and_maybe_respond)
+            def respond(which: int = which) -> None:
+                timeline.append(f"resp{which}")
+                hub.response_rollerhealth(
+                    build_health_response(123 if which == 1 else 456)
+                )
+
+            loop.call_later(0.05, ack)
+            loop.call_later(0.30, respond)
 
         mock_transport.send = MagicMock(side_effect=on_send)
 
-        with patch("aiopulse.roller.HEALTH_RESPONSE_TIMEOUT", 0.5):
+        with patch("aiopulse.roller.HEALTH_RESPONSE_TIMEOUT", 1.0):
             results = await asyncio.wait_for(
                 asyncio.gather(roller1.get_health(), roller2.get_health()),
                 timeout=5.0,
             )
         assert results == [HealthStatus.OK, HealthStatus.OK]
-        assert sends_seen["n"] == 2
+        assert timeline == ["send1", "ack1", "send2", "ack2", "resp1", "resp2"]
+
+    @pytest.mark.asyncio
+    async def test_health_send_log_at_send_time(self, hub, mock_transport, caplog):
+        """The "sending health check" log must appear at the wire send —
+        after the previous check's ack — not at request initiation."""
+        roller1 = Roller(hub, 123)
+        roller2 = Roller(hub, 456)
+        hub.rollers[roller1.id] = roller1
+        hub.rollers[roller2.id] = roller2
+        hub.running = True
+        hub.handshake.set()
+
+        sends = {"n": 0}
+        loop = asyncio.get_running_loop()
+
+        def on_send(buffer: bytes) -> None:
+            sends["n"] += 1
+            loop.call_later(0.05, hub.rec_message, b"")
+            loop.call_later(
+                0.30,
+                hub.response_rollerhealth,
+                build_health_response(123 if sends["n"] == 1 else 456),
+            )
+
+        mock_transport.send = MagicMock(side_effect=on_send)
+
+        with caplog.at_level(logging.INFO):
+            with patch("aiopulse.roller.HEALTH_RESPONSE_TIMEOUT", 1.0):
+                await asyncio.wait_for(
+                    asyncio.gather(roller1.get_health(), roller2.get_health()),
+                    timeout=5.0,
+                )
+
+        seq = [
+            "send" if "sending health check" in record.message else "ack"
+            for record in caplog.records
+            if "sending health check" in record.message
+            or "successful" in record.message
+        ]
+        assert seq == ["send", "ack", "send", "ack"]
 
 
 class TestRollerHealthUpdater:
