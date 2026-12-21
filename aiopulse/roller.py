@@ -98,8 +98,8 @@ class Roller(HubEntity):
     def __str__(self) -> str:
         """Returns string representation of roller."""
         return (
-            "Name: {} ID: {} Serial: {} Room: {} Type: {} Closed %: {} Battery %: {}"
-            " Flags: {:08b}"
+            "Name: {} ID: {} Serial: {} Room: {} Type: {} Closed %: {}"
+            " Battery %: {} Battery V: {} Flags: {:08b}"
         ).format(
             self.name,
             self.id,
@@ -108,6 +108,7 @@ class Roller(HubEntity):
             self.type,
             self.closed_percent,
             self.battery,
+            self.battery_voltage,
             self.flags,
         )
 

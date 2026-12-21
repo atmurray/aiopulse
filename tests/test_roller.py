@@ -77,6 +77,12 @@ class TestRoller:
         result = str(roller)
         assert "Living Room" in result
 
+    def test_str_includes_battery_voltage(self, roller):
+        roller.battery = 50
+        roller.battery_voltage = 11.4
+        result = str(roller)
+        assert "Battery V: 11.4" in result
+
     def test_callback_subscribe(self, roller):
         callback = MagicMock()
         roller.callback_subscribe(callback)
@@ -445,3 +451,4 @@ class TestPackageExports:
 
         assert aiopulse.HealthStatus is HealthStatus
         assert "HealthStatus" in aiopulse.__all__
+
