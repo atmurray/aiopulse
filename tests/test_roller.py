@@ -361,6 +361,30 @@ class TestRollerHealthIntegration:
         assert status is HealthStatus.OK
         assert timeline == ["stale", "fresh"]
 
+    @pytest.mark.asyncio
+    async def test_sequence_wrap_boundary_matches(self, hub, mock_transport):
+        roller = Roller(hub, 123)
+        hub.rollers[roller.id] = roller
+        hub.running = True
+        hub.handshake.set()
+        hub.sequence = 65535
+
+        loop = asyncio.get_running_loop()
+
+        def on_send(buffer: bytes) -> None:
+            loop.call_later(0.01, hub.rec_message, b"")
+            loop.call_later(
+                0.05,
+                hub.response_rollerhealth,
+                build_health_response(123, 1),
+            )
+
+        mock_transport.send = MagicMock(side_effect=on_send)
+
+        with patch("aiopulse.roller.HEALTH_RESPONSE_TIMEOUT", 1.0):
+            status = await roller.get_health()
+        assert status is HealthStatus.OK
+
 class TestRollerHealthUpdater:
     @pytest.fixture
     def roller(self):
@@ -451,4 +475,5 @@ class TestPackageExports:
 
         assert aiopulse.HealthStatus is HealthStatus
         assert "HealthStatus" in aiopulse.__all__
+
 

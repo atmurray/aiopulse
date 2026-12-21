@@ -212,7 +212,7 @@ class Roller(HubEntity):
                 f"roller {self.id} (check #{check_seq}): {inst}"
             )
             return HealthStatus.FAILED
-        expected_sn = (request_sn + 1) & 0xFFFF
+        expected_sn = ((request_sn + 1) & 0xFFFF) or 1
         loop = asyncio.get_running_loop()
         deadline = loop.time() + HEALTH_RESPONSE_TIMEOUT
         while True:
