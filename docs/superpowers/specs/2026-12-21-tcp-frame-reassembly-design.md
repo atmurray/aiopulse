@@ -64,6 +64,17 @@ Contract preserved exactly:
 
 A frame split across N reads is waited on until complete — never discarded.
 
+Amendment (found while implementing): two behaviors that the raw-read
+contract had implicit are now explicit —
+
+- With `target_response`, a complete frame that does not match the target is
+  dispatched to `response_parse` and the wait continues until the expected
+  frame arrives (this is what the old read-tailed handling did with frames
+  bundled into one read; without it, an intervening keepalive frame would
+  abort the handshake).
+- A framing error (bad magic) discards the buffered data before raising, so
+  a garbage stream cannot pin the receive loop in a raise/retry cycle.
+
 ### 3. Lifecycle and edges
 
 - `_recv_buffer` is reset at the start of `connect()` and in `disconnect()`;
