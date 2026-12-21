@@ -53,6 +53,7 @@ class Roller(HubEntity):
         self.flags: int = 0
 
         self._health_event = asyncio.Event()
+        self._health_response_sn: int | None = None
         self._check_seq = 0
         self.health_task = hub._schedule_callback(self.health_updater)
 
@@ -61,12 +62,13 @@ class Roller(HubEntity):
         if self.health_task:
             self.health_task.cancel()
 
-    def health_updated(self) -> None:
+    def health_updated(self, response_sn: int | None = None) -> None:
         """Signal that health data has been received."""
         _LOGGER.debug(
             f"{self.hub.host}:{self.name}: health response received for "
             f"roller {self.id} (check #{self._check_seq})"
         )
+        self._health_response_sn = response_sn
         self._health_event.set()
 
     async def health_updater(self) -> None:
@@ -189,8 +191,9 @@ class Roller(HubEntity):
             + bytes.fromhex("ff")
         )
         self._health_event.clear()
+        self._health_response_sn = None
         try:
-            await self.hub.send_command(
+            request_sn = await self.hub.send_command(
                 CommandType.GET_HEALTH.to_bytes(4, "big"),
                 bytes.fromhex("2A01"),
                 message,
@@ -207,14 +210,25 @@ class Roller(HubEntity):
                 f"roller {self.id} (check #{check_seq}): {inst}"
             )
             return HealthStatus.FAILED
-        try:
-            await asyncio.wait_for(
-                self._health_event.wait(), timeout=HEALTH_RESPONSE_TIMEOUT
-            )
-        except TimeoutError:
-            _LOGGER.warning(
-                f"{self.hub.host}:{self.name}: health check timed out, no "
-                f"response for roller {self.id} (check #{check_seq})"
-            )
-            return HealthStatus.NO_RESPONSE
-        return HealthStatus.OK
+        expected_sn = (request_sn + 1) & 0xFFFF
+        loop = asyncio.get_running_loop()
+        deadline = loop.time() + HEALTH_RESPONSE_TIMEOUT
+        while True:
+            remaining = deadline - loop.time()
+            if remaining <= 0:
+                break
+            try:
+                await asyncio.wait_for(self._health_event.wait(), timeout=remaining)
+            except TimeoutError:
+                break
+            if (
+                self._health_response_sn is None
+                or self._health_response_sn == expected_sn
+            ):
+                return HealthStatus.OK
+            self._health_event.clear()
+        _LOGGER.warning(
+            f"{self.hub.host}:{self.name}: health check timed out, no "
+            f"response for roller {self.id} (check #{check_seq})"
+        )
+        return HealthStatus.NO_RESPONSE

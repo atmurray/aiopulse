@@ -1,4 +1,5 @@
 import asyncio
+import logging
 import warnings
 from unittest.mock import AsyncMock, MagicMock, patch
 
@@ -571,6 +572,20 @@ class TestHubRecMessage:
         hub.rec_message(message)
 
 
+    def test_rec_message_logs_sn_echo(self, hub, caplog):
+        message = (
+            b"\x06"
+            + hub.topic
+            + b"\x07\x00"
+            + bytes.fromhex("4301")
+            + b"\x05\x00"
+            + b"\x00" * 4
+        )
+        with caplog.at_level(logging.DEBUG):
+            hub.rec_message(message)
+        assert any("response sn echo 5" in r.message for r in caplog.records)
+
+
 class TestHubResponseParse:
     def test_response_parse_ping(self, hub):
         # msg_len=3 (unknown2 + mtype1), mtype=22(ping, harmless)
@@ -723,6 +738,23 @@ class TestHubSendCommand:
                     b"\x00" * 7,
                 )
         assert not hub.command_lock.locked()
+
+
+    @pytest.mark.asyncio
+    async def test_sequence_wraps(self, hub, mock_transport):
+        hub.running = True
+        hub.handshake.set()
+        hub.sequence = 65534
+        mock_transport.send = MagicMock(
+            side_effect=lambda buffer: hub.rec_message(b"")
+        )
+        await hub.send_command(
+            CommandType.GET_HUB_INFO.to_bytes(4, "big"),
+            bytes.fromhex("F000"),
+            b"\x00" * 7,
+        )
+        assert hub._pending_sn == 65534
+        assert hub.sequence == 0
 
 
 class TestHubRunStop:

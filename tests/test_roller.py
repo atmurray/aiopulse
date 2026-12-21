@@ -1,4 +1,4 @@
-import asyncio
+﻿import asyncio
 import logging
 from unittest.mock import AsyncMock, MagicMock, patch
 
@@ -8,10 +8,11 @@ import aiopulse.utils as utils
 from aiopulse.roller import HealthStatus, Roller
 
 
-def build_health_response(roller_id: int) -> bytes:
-    """Build a response_rollerhealth payload for the given roller id."""
+def build_health_response(roller_id: int, response_sn: int) -> bytes:
+    """Build a response_rollerhealth payload: LE(request_sn + 1) then roller id."""
     return (
-        b"\x00" * 12
+        utils.pack_int(response_sn, 2)
+        + b"\x00" * 10
         + utils.pack_int(roller_id, 6)
         + b"A"
         + b"\x00" * 4
@@ -127,6 +128,7 @@ class TestRoller:
     async def test_get_health_ok(self, roller):
         async def respond(*args, **kwargs):
             roller.health_updated()
+            return 4
 
         roller.hub.send_command = AsyncMock(side_effect=respond)
         status = await roller.get_health()
@@ -136,6 +138,7 @@ class TestRoller:
     async def test_get_health_log_includes_roller_id(self, roller):
         async def respond(*args, **kwargs):
             roller.health_updated()
+            return 4
 
         roller.hub.send_command = AsyncMock(side_effect=respond)
         status = await roller.get_health()
@@ -153,7 +156,7 @@ class TestRoller:
 
     @pytest.mark.asyncio
     async def test_get_health_no_response(self, roller):
-        roller.hub.send_command = AsyncMock()
+        roller.hub.send_command = AsyncMock(return_value=4)
         with patch("aiopulse.roller.HEALTH_RESPONSE_TIMEOUT", 0.01):
             status = await roller.get_health()
         assert status is HealthStatus.NO_RESPONSE
@@ -179,7 +182,9 @@ class TestRollerHealthIntegration:
 
         mock_transport.send = MagicMock(
             side_effect=lambda buffer: (
-                hub.response_rollerhealth(build_health_response(123)),
+                hub.response_rollerhealth(
+                    build_health_response(123, (hub._pending_sn + 1) & 0xFFFF)
+                ),
                 hub.rec_message(b""),
             )
         )
@@ -205,7 +210,9 @@ class TestRollerHealthIntegration:
             calls["n"] += 1
             if calls["n"] == 1:
                 raise OSError("[Errno 113] Host is unreachable")
-            hub.response_rollerhealth(build_health_response(123))
+            hub.response_rollerhealth(
+                build_health_response(123, (hub._pending_sn + 1) & 0xFFFF)
+            )
             hub.rec_message(b"")
 
         mock_transport.send = MagicMock(side_effect=flaky_send)
@@ -241,6 +248,7 @@ class TestRollerHealthIntegration:
         def on_send(buffer: bytes) -> None:
             sends["n"] += 1
             which = sends["n"]
+            request_sn = hub._pending_sn
             timeline.append(f"send{which}")
 
             def ack(which: int = which) -> None:
@@ -250,7 +258,9 @@ class TestRollerHealthIntegration:
             def respond(which: int = which) -> None:
                 timeline.append(f"resp{which}")
                 hub.response_rollerhealth(
-                    build_health_response(123 if which == 1 else 456)
+                    build_health_response(
+                        123 if which == 1 else 456, (request_sn + 1) & 0xFFFF
+                    )
                 )
 
             loop.call_later(0.05, ack)
@@ -268,8 +278,8 @@ class TestRollerHealthIntegration:
 
     @pytest.mark.asyncio
     async def test_health_send_log_at_send_time(self, hub, mock_transport, caplog):
-        """The "sending health check" log must appear at the wire send —
-        after the previous check's ack — not at request initiation."""
+        """The "sending health check" log must appear at the wire send â€”
+        after the previous check's ack â€” not at request initiation."""
         roller1 = Roller(hub, 123)
         roller2 = Roller(hub, 456)
         hub.rollers[roller1.id] = roller1
@@ -282,11 +292,14 @@ class TestRollerHealthIntegration:
 
         def on_send(buffer: bytes) -> None:
             sends["n"] += 1
+            request_sn = hub._pending_sn
             loop.call_later(0.05, hub.rec_message, b"")
             loop.call_later(
                 0.30,
                 hub.response_rollerhealth,
-                build_health_response(123 if sends["n"] == 1 else 456),
+                build_health_response(
+                    123 if sends["n"] == 1 else 456, (request_sn + 1) & 0xFFFF
+                ),
             )
 
         mock_transport.send = MagicMock(side_effect=on_send)
@@ -306,6 +319,40 @@ class TestRollerHealthIntegration:
         ]
         assert seq == ["send", "ack", "send", "ack"]
 
+
+    @pytest.mark.asyncio
+    async def test_stale_response_ignored(self, hub, mock_transport):
+        roller = Roller(hub, 123)
+        hub.rollers[roller.id] = roller
+        hub.running = True
+        hub.handshake.set()
+
+        timeline = []
+        loop = asyncio.get_running_loop()
+
+        def on_send(buffer: bytes) -> None:
+            request_sn = hub._pending_sn
+
+            def stale() -> None:
+                timeline.append("stale")
+                hub.rec_message(b"")
+                hub.response_rollerhealth(build_health_response(123, 2))
+
+            def fresh() -> None:
+                timeline.append("fresh")
+                hub.response_rollerhealth(
+                    build_health_response(123, (request_sn + 1) & 0xFFFF)
+                )
+
+            loop.call_later(0.01, stale)
+            loop.call_later(0.2, fresh)
+
+        mock_transport.send = MagicMock(side_effect=on_send)
+
+        with patch("aiopulse.roller.HEALTH_RESPONSE_TIMEOUT", 1.0):
+            status = await roller.get_health()
+        assert status is HealthStatus.OK
+        assert timeline == ["stale", "fresh"]
 
 class TestRollerHealthUpdater:
     @pytest.fixture
@@ -396,4 +443,4 @@ class TestPackageExports:
         import aiopulse
 
         assert aiopulse.HealthStatus is HealthStatus
-        assert "HealthStatus" in aiopulse.__all__
+        assert "HealthStatus" in aiopulse.__all__

@@ -7,8 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- Health responses are matched to their request by the echoed sequence number; a late answer to a previous request no longer satisfies the next check
+
 ### Fixed
 - Inbound frames split across TCP reads were discarded as protocol errors; frames are now reassembled and a closed connection is reported instead of spinning
+- Command sequence counter now wraps at 16 bits instead of overflowing after 32767 commands
 
 ## [0.6.0] - 2026-12-19
 

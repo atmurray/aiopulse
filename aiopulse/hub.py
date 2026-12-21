@@ -40,6 +40,7 @@ class Hub(CallbackMixin):
             self.loop = asyncio.get_running_loop()
         self.topic: bytes = str.encode("Smart_Id1_y:")
         self.sequence: int = 4
+        self._pending_sn: int = 0
         self.handshake: asyncio.Event = asyncio.Event()
         self.command_lock: asyncio.Lock = asyncio.Lock()
         self._ack_event: asyncio.Event = asyncio.Event()
@@ -579,6 +580,7 @@ class Hub(CallbackMixin):
                 f"Roller health message too short: {len(message)} bytes",
                 response=message,
             )
+        response_sn, _ = utils.unpack_int(message, 0, 2)
         ptr = 12
         roller_id, ptr = utils.unpack_int(message, ptr, 6)
         # letter A and then 4 bytes
@@ -610,7 +612,7 @@ class Hub(CallbackMixin):
             _LOGGER.info(
                 f"{self.host}: Roller health updated: {self.rollers[roller_id]}"
             )
-            self.rollers[roller_id].health_updated()
+            self.rollers[roller_id].health_updated(response_sn)
             self.rollers[roller_id].notify_callback()
 
     def response_discover(self, message: bytes) -> None:
@@ -680,6 +682,9 @@ class Hub(CallbackMixin):
             ptr = ptr + 2
             if mtype in self.msgmap:
                 _LOGGER.info(f"{self.host}: Parsing {self.msgmap[mtype].name}")
+                if len(message) >= ptr + 2:
+                    sn_echo, _ = utils.unpack_int(message, ptr, 2)
+                    _LOGGER.debug(f"{self.host}: response sn echo {sn_echo}")
                 self.msgmap[mtype].execute(self, message[ptr:])
             else:
                 _LOGGER.warning(
@@ -778,7 +783,7 @@ class Hub(CallbackMixin):
         timeout: float = 3.0,
         retries: int = 3,
         label: str | None = None,
-    ) -> None:
+    ) -> int:
         """Send payload to the hub and wait for its acknowledgement.
 
         One unacked command at a time: this call returns once the hub has
@@ -796,6 +801,9 @@ class Hub(CallbackMixin):
             label: Description logged at the wire-send moment, once the
                 command has the wire (i.e. after any previous command's ack).
 
+        Returns:
+            The sequence number packed into the request.
+
         Raises:
             NotRunningException: If the hub is not running.
             TimeoutError: If the handshake does not complete in time, or if
@@ -808,14 +816,16 @@ class Hub(CallbackMixin):
         except TimeoutError:
             _LOGGER.warning(f"{self.host}: Handshake not complete, command aborted")
             raise
-        data = message_type + utils.pack_int(self.sequence, 2) + message
-        checksum = bytes([sum(data) & 0xFF])
-        self.sequence += 2
-        command_header = const.HEADER + command + bytes.fromhex("05") + self.topic
-        length = len(data) + 1
-        buffer = command_header + utils.pack_int(length, 2) + data + checksum
 
         async with self.command_lock:
+            request_sn = self.sequence
+            self._pending_sn = request_sn
+            data = message_type + utils.pack_int(request_sn, 2) + message
+            checksum = bytes([sum(data) & 0xFF])
+            self.sequence = (request_sn + 2) & 0xFFFF
+            command_header = const.HEADER + command + bytes.fromhex("05") + self.topic
+            length = len(data) + 1
+            buffer = command_header + utils.pack_int(length, 2) + data + checksum
             self._ack_event.clear()
             for _attempt in range(retries):
                 if label:
@@ -825,7 +835,7 @@ class Hub(CallbackMixin):
                 try:
                     await asyncio.wait_for(self._ack_event.wait(), timeout=timeout)
                     _LOGGER.info(f"{self.host}: command {command.hex()} successful.")
-                    return
+                    return request_sn
                 except TimeoutError:
                     _LOGGER.warning(f"{self.host}: command timed out.")
             raise TimeoutError(
