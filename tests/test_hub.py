@@ -480,7 +480,8 @@ class TestHubResponseHandlers:
             + b"\x00\x00"
         )
         hub.response_rollerhealth(message)
-        assert roller_mock.battery == 19
+        assert roller_mock.battery == 1
+        assert roller_mock.battery_voltage == 10.0
 
 
 class TestHubBoundsChecking:

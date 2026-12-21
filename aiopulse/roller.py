@@ -49,6 +49,7 @@ class Roller(HubEntity):
         self.room_id: bytes | None = None
         self.room: Room | None = None
         self.battery: int | None = None
+        self.battery_voltage: float | None = None
         self.closed_percent: int | None = None
         self.flags: int = 0
 

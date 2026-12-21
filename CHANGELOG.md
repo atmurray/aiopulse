@@ -8,7 +8,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- `Roller.battery_voltage` exposes the measured pack voltage alongside the percent
 - Health responses are matched to their request by the echoed sequence number; a late answer to a previous request no longer satisfies the next check
+
+### Changed
+- Battery percent is modelled on a 3-cell Li-ion open-circuit discharge curve (previously a linear 9.45-12.375 V mapping)
 
 ### Fixed
 - Inbound frames split across TCP reads were discarded as protocol errors; frames are now reassembled and a closed connection is reported instead of spinning

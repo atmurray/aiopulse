@@ -193,7 +193,8 @@ class TestRollerHealthIntegration:
         status2 = await roller.get_health()
         assert status1 is HealthStatus.OK
         assert status2 is HealthStatus.OK
-        assert roller.battery == 19
+        assert roller.battery == 1
+        assert roller.battery_voltage == 10.0
         assert mock_transport.send.call_count == 2
 
     @pytest.mark.asyncio

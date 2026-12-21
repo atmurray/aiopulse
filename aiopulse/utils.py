@@ -129,3 +129,52 @@ def frame_length(buffer: bytes) -> int | None:
             f"Implausible frame length: {msg_end}", response=buffer[:ptr]
         )
     return msg_end
+
+LIPO_CELLS = 3
+LIPO_OCV: tuple[tuple[float, int], ...] = (
+    (4.20, 100),
+    (4.15, 95),
+    (4.11, 90),
+    (4.08, 85),
+    (4.02, 80),
+    (3.98, 75),
+    (3.95, 70),
+    (3.91, 65),
+    (3.87, 60),
+    (3.85, 55),
+    (3.84, 50),
+    (3.82, 45),
+    (3.80, 40),
+    (3.78, 35),
+    (3.76, 30),
+    (3.74, 25),
+    (3.72, 20),
+    (3.70, 15),
+    (3.68, 10),
+    (3.60, 5),
+    (3.30, 0),
+)
+
+
+def battery_from_voltage(voltage: float) -> int:
+    """State-of-charge percent for a pack voltage (open-circuit model).
+
+    Interpolates linearly over a standard 3-cell Li-ion resting
+    discharge curve; values outside the table clamp to 0/100.
+
+    Args:
+        voltage: Pack voltage in volts.
+
+    Returns:
+        Charge percentage 0-100.
+    """
+    cell = voltage / LIPO_CELLS
+    if cell >= LIPO_OCV[0][0]:
+        return 100
+    if cell <= LIPO_OCV[-1][0]:
+        return 0
+    for (high_v, high_p), (low_v, low_p) in zip(LIPO_OCV, LIPO_OCV[1:]):
+        if cell >= low_v:
+            percent = low_p + (cell - low_v) * (high_p - low_p) / (high_v - low_v)
+            return round(percent)
+    return 0

@@ -599,15 +599,14 @@ class Hub(CallbackMixin):
         charge_int, ptr = utils.unpack_int(message, ptr, 1)
         charge_fraction, ptr = utils.unpack_int(message, ptr, 1)
         charge: float = charge_int + charge_fraction / 256.0
-        roller_battery = round(
-            min(100, max(0, 100.0 * (charge - 9.45) / (12.375 - 9.45)))
-        )
+        roller_battery = utils.battery_from_voltage(charge)
         _LOGGER.debug(f"Battery: {charge} {roller_battery}")
         # unknown
         unknown, ptr = utils.unpack_bytes(message, ptr, 8)
         _LOGGER.debug(f"{unknown.hex()}")
         ptr += 2  # checksum
         if roller_id in self.rollers:
+            self.rollers[roller_id].battery_voltage = charge
             self.rollers[roller_id].battery = roller_battery
             _LOGGER.info(
                 f"{self.host}: Roller health updated: {self.rollers[roller_id]}"

@@ -5,6 +5,7 @@ import pytest
 
 from aiopulse.errors import InvalidResponseException
 from aiopulse.utils import (
+    battery_from_voltage,
     frame_length,
     pack_int,
     unpack_bytes,
@@ -156,3 +157,16 @@ class TestFrameLength:
         with patch("aiopulse.utils.MAX_FRAME_LENGTH", 64):
             with pytest.raises(InvalidResponseException):
                 frame_length(frame)
+
+class TestBatteryFromVoltage:
+    def test_knots_map_exactly(self):
+        assert battery_from_voltage(12.60) == 100
+        assert battery_from_voltage(11.52) == 50
+        assert battery_from_voltage(9.90) == 0
+
+    def test_midpoint_interpolation(self):
+        assert battery_from_voltage(12.30) == 88
+
+    def test_clamps(self):
+        assert battery_from_voltage(13.5) == 100
+        assert battery_from_voltage(9.0) == 0
