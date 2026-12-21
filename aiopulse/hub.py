@@ -43,6 +43,7 @@ class Hub(CallbackMixin):
         self.handshake: asyncio.Event = asyncio.Event()
         self.command_lock: asyncio.Lock = asyncio.Lock()
         self._ack_event: asyncio.Event = asyncio.Event()
+        self._recv_buffer: bytes = b""
         self.response_task: asyncio.Task[None] | None = None
         self.running: bool = False
 
@@ -176,6 +177,7 @@ class Hub(CallbackMixin):
             errors.InvalidResponseException: If the hub returns an unexpected
                 response during the handshake.
         """
+        self._recv_buffer = b""
         if host:
             self.host = host
 
@@ -267,20 +269,55 @@ class Hub(CallbackMixin):
         """Disconnect from the hub."""
         _LOGGER.debug(f"{self.host}: Disconnecting")
         await self.protocol.close()
+        self._recv_buffer = b""
         self.handshake.clear()
         _LOGGER.info(f"{self.host}: Disconnected")
 
     async def get_response(self, target_response: bytes | None = None) -> bytes:
-        """Get a response, throw exception if it doesn't match expected response."""
-        response = await self.protocol.receive()
-        if not target_response:
-            return response
-        length = len(const.HEADER + target_response)
-        if len(response) < length:
-            raise errors.InvalidResponseException
-        if response[0:length] != const.HEADER + target_response:
-            raise errors.InvalidResponseException
-        return response[length:]
+        """Get the next complete response frame from the hub.
+
+        Frames may span TCP reads; partial data is buffered until a
+        complete frame is available. Without target_response each call
+        returns the next frame. With target_response, complete frames that
+        do not match are dispatched to response_parse and the wait
+        continues until the expected frame arrives.
+
+        Args:
+            target_response: Optional response type the frame must begin
+                with (header + target prefix match).
+
+        Returns:
+            Without target_response, the complete frame including magic.
+            With target_response, the frame after the header + target
+            prefix.
+
+        Raises:
+            InvalidResponseException: If the framing is invalid or a
+                dispatched frame fails to parse. Framing errors discard
+                the buffered data.
+            NotConnectedException: If the connection is closed.
+        """
+        while True:
+            if self._recv_buffer:
+                try:
+                    frame_len = utils.frame_length(self._recv_buffer)
+                except errors.InvalidResponseException:
+                    self._recv_buffer = b""
+                    raise
+                if frame_len is not None and frame_len <= len(self._recv_buffer):
+                    frame = self._recv_buffer[:frame_len]
+                    self._recv_buffer = self._recv_buffer[frame_len:]
+                    if not target_response:
+                        return frame
+                    length = len(const.HEADER + target_response)
+                    if frame[0:length] == const.HEADER + target_response:
+                        return frame[length:]
+                    self.response_parse(frame)
+                    continue
+            data = await self.protocol.receive()
+            if not data:
+                raise errors.NotConnectedException("Connection closed by hub")
+            self._recv_buffer += data
 
     def response_hubinfo(self, message: bytes) -> None:
         """Receive start of hub information."""
@@ -670,16 +707,15 @@ class Hub(CallbackMixin):
                 raise errors.InvalidResponseException
 
             try:
+                msg_end = utils.frame_length(response)
+                if msg_end is None or msg_end > len(response):
+                    raise errors.InvalidResponseException
+
                 msg_len, ptr = utils.unpack_int(response, ptr, 1)
                 msg_blocks = 1
 
                 if msg_len > 127:
                     msg_blocks, ptr = utils.unpack_int(response, ptr, 1)
-
-                msg_end = ptr + msg_len + 128 * (msg_blocks - 1)
-
-                if msg_end > len(response):
-                    raise errors.InvalidResponseException
 
                 _, ptr = utils.unpack_bytes(response, ptr, 2)
                 mtype, ptr = utils.unpack_int(response, ptr, 1)

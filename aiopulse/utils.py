@@ -1,6 +1,8 @@
 """Serialisation / Deserialisation helpers."""
 from __future__ import annotations
 
+from aiopulse.errors import InvalidResponseException
+
 
 def unpack_int(buffer: bytes, ptr: int, length: int) -> tuple[int, int]:
     """Unpack an int of specified length from the buffer and advance the pointer.
@@ -89,3 +91,41 @@ def unpack_roller_percent(buffer: bytes, ptr: int) -> tuple[int, int]:
         return 100, ptr
     else:  # read roller percent
         return unpack_int(buffer, ptr, 1)
+
+MAX_FRAME_LENGTH = 65535
+
+
+def frame_length(buffer: bytes) -> int | None:
+    """Byte length of the inbound frame at the start of buffer.
+
+    Args:
+        buffer: Bytes buffer to inspect.
+
+    Returns:
+        Frame length in bytes, or None if the buffer is too short to
+        contain a complete frame header/length prefix.
+
+    Raises:
+        InvalidResponseException: If the frame magic is wrong or the
+            computed frame length is implausible.
+    """
+    if len(buffer) < 4:
+        return None
+    if buffer[0:4] != bytes.fromhex("00000003"):
+        raise InvalidResponseException("Invalid frame magic", response=buffer[:4])
+    if len(buffer) < 5:
+        return None
+    msg_len = buffer[4]
+    ptr = 5
+    msg_blocks = 1
+    if msg_len > 127:
+        if len(buffer) < 6:
+            return None
+        msg_blocks = buffer[5]
+        ptr = 6
+    msg_end = ptr + msg_len + 128 * (msg_blocks - 1)
+    if msg_end > MAX_FRAME_LENGTH:
+        raise InvalidResponseException(
+            f"Implausible frame length: {msg_end}", response=buffer[:ptr]
+        )
+    return msg_end

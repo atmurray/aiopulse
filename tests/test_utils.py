@@ -1,5 +1,11 @@
 
+from unittest.mock import patch
+
+import pytest
+
+from aiopulse.errors import InvalidResponseException
 from aiopulse.utils import (
+    frame_length,
     pack_int,
     unpack_bytes,
     unpack_int,
@@ -122,3 +128,31 @@ class TestUnpackRollerPercent:
         percent, ptr = unpack_roller_percent(buffer, 0)
         assert percent == 50
         assert ptr == 11
+
+class TestFrameLength:
+    def test_single_block_frame(self):
+        frame = bytes.fromhex("00000003") + b"\x05" + b"\x00" * 5
+        assert frame_length(frame) == 10
+
+    def test_multi_block_frame(self):
+        frame = bytes.fromhex("00000003") + b"\xc8\x02" + b"\x00" * 10
+        assert frame_length(frame) == 334
+
+    def test_short_buffer_magic(self):
+        assert frame_length(b"\x00\x00") is None
+
+    def test_short_buffer_length(self):
+        assert frame_length(bytes.fromhex("00000003")) is None
+
+    def test_short_buffer_blocks(self):
+        assert frame_length(bytes.fromhex("00000003c8")) is None
+
+    def test_bad_magic(self):
+        with pytest.raises(InvalidResponseException):
+            frame_length(b"\xff" * 8)
+
+    def test_implausible_length(self):
+        frame = bytes.fromhex("00000003") + b"\xc8\x02" + b"\x00" * 10
+        with patch("aiopulse.utils.MAX_FRAME_LENGTH", 64):
+            with pytest.raises(InvalidResponseException):
+                frame_length(frame)

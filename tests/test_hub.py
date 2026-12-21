@@ -10,6 +10,7 @@ from aiopulse.const import CommandType, ResponseType
 from aiopulse.errors import (
     CannotConnectException,
     InvalidResponseException,
+    NotConnectedException,
     NotRunningException,
 )
 from aiopulse.hub import Hub
@@ -118,7 +119,10 @@ class TestHubConnect:
             + _ping_response()
         )
         mock_transport.receive.side_effect = [
-            const.HEADER + ResponseType.CONNECT.to_bytes(4, "big") + b"Hub123",
+            const.HEADER
+            + ResponseType.CONNECT.to_bytes(4, "big")
+            + b"\x00\x00"
+            + b"b123456789",
             const.HEADER + ResponseType.LOGIN.to_bytes(4, "big") + b"\x00",
             const.HEADER + ResponseType.SETID.to_bytes(4, "big") + _ping_response(),
             unknown1_resp,
@@ -127,7 +131,7 @@ class TestHubConnect:
 
         result = await hub.connect()
         assert result is True
-        assert hub.id == "b123"
+        assert hub.id == "b123456789"
         assert hub.handshake.is_set()
 
     @pytest.mark.asyncio
@@ -188,13 +192,14 @@ class TestHubDisconnect:
 class TestHubGetResponse:
     @pytest.mark.asyncio
     async def test_get_response_without_target(self, hub, mock_transport):
-        mock_transport.receive = AsyncMock(return_value=b"\x00\x01\x02\x03")
+        frame = bytes.fromhex("00000003") + b"\x05" + b"data!"
+        mock_transport.receive = AsyncMock(return_value=frame)
         result = await hub.get_response()
-        assert result == b"\x00\x01\x02\x03"
+        assert result == frame
 
     @pytest.mark.asyncio
     async def test_get_response_matches(self, hub, mock_transport):
-        target = ResponseType.CONNECT.to_bytes(4, "big")
+        target = b"\x08\x00\x00\x00"
         raw = const.HEADER + target + b"extra"
         mock_transport.receive = AsyncMock(return_value=raw)
 
@@ -859,7 +864,11 @@ class TestHubDiscover:
                 + ping
             )
             mock_tcp.receive.side_effect = [
-                const.HEADER + ResponseType.CONNECT.to_bytes(4, "big") + b"12",
+                const.HEADER
+                + ResponseType.CONNECT.to_bytes(4, "big")
+                + b"\x00\x00"
+                + b"12"
+                + b"\x00" * 8,
                 const.HEADER + ResponseType.LOGIN.to_bytes(4, "big") + b"\x00",
                 const.HEADER + ResponseType.SETID.to_bytes(4, "big") + ping,
                 unknown1_resp,
@@ -930,3 +939,67 @@ class TestHubUpdate:
             bytes.fromhex("F000"),
             bytes.fromhex("000000000000FF"),
         )
+
+class TestGetResponseReassembly:
+    @pytest.mark.asyncio
+    async def test_frame_split_across_reads(self, hub, mock_transport):
+        frame = bytes.fromhex("00000003") + b"\x0a" + b"x" * 10
+        mock_transport.receive = AsyncMock(side_effect=[frame[:6], frame[6:]])
+        result = await hub.get_response()
+        assert result == frame
+
+    @pytest.mark.asyncio
+    async def test_frame_split_three_ways(self, hub, mock_transport):
+        frame = bytes.fromhex("00000003") + b"\x0a" + b"y" * 10
+        mock_transport.receive = AsyncMock(
+            side_effect=[frame[:2], frame[2:9], frame[9:]]
+        )
+        result = await hub.get_response()
+        assert result == frame
+
+    @pytest.mark.asyncio
+    async def test_two_frames_in_one_chunk(self, hub, mock_transport):
+        frame1 = bytes.fromhex("00000003") + b"\x05" + b"a" * 5
+        frame2 = bytes.fromhex("00000003") + b"\x05" + b"b" * 5
+        mock_transport.receive = AsyncMock(return_value=frame1 + frame2)
+        assert await hub.get_response() == frame1
+        assert await hub.get_response() == frame2
+
+    @pytest.mark.asyncio
+    async def test_partial_tail_preserved(self, hub, mock_transport):
+        frame1 = bytes.fromhex("00000003") + b"\x05" + b"a" * 5
+        frame2 = bytes.fromhex("00000003") + b"\x05" + b"b" * 5
+        mock_transport.receive = AsyncMock(
+            side_effect=[frame1 + frame2[:4], frame2[4:]]
+        )
+        assert await hub.get_response() == frame1
+        assert await hub.get_response() == frame2
+
+    @pytest.mark.asyncio
+    async def test_target_prefix_split_frame(self, hub, mock_transport):
+        target = b"\x07\x00\x00\x00"
+        frame = bytes.fromhex("00000003") + target + b"\x00" * 4
+        mock_transport.receive = AsyncMock(side_effect=[frame[:5], frame[5:]])
+        result = await hub.get_response(target)
+        assert result == b"\x00" * 4
+
+    @pytest.mark.asyncio
+    async def test_non_matching_frame_dispatched(self, hub, mock_transport):
+        stray = const.HEADER + ResponseType.PING.to_bytes(4, "big")
+        target = b"\x08\x00\x00\x00"
+        wanted = const.HEADER + target + b"extra"
+        mock_transport.receive = AsyncMock(return_value=stray + wanted)
+        result = await hub.get_response(target)
+        assert result == b"extra"
+
+    @pytest.mark.asyncio
+    async def test_empty_read_raises_not_connected(self, hub, mock_transport):
+        mock_transport.receive = AsyncMock(return_value=b"")
+        with pytest.raises(NotConnectedException):
+            await hub.get_response()
+
+    @pytest.mark.asyncio
+    async def test_bad_magic_raises(self, hub, mock_transport):
+        mock_transport.receive = AsyncMock(return_value=b"\xff" * 8)
+        with pytest.raises(InvalidResponseException):
+            await hub.get_response()
