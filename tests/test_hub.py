@@ -16,7 +16,7 @@ from aiopulse.errors import (
     NotRunningException,
 )
 from aiopulse.hub import Hub
-from tests.conftest import build_health_response
+from tests.conftest import build_health_response, build_message_body
 
 
 # Helper to create a valid parseable ping response payload
@@ -302,51 +302,47 @@ class TestHubResponseHandlers:
         hub.response_roller_updated(message)
 
     def test_response_roomlist(self, hub):
-        room_data = (
-            b"\x00" * 12
-            + b"\x02"
-            + b"\x00\x00"
-            + b"\x04\x00"
-            + b"\x01\x01\x01\x01"
-            + b"\x00" * 4
-            + b"\x03"
-            + b"\x00\x00"
-            + b"\x06\x00"
-            + b"Living"
-            + b"\x00\x00"
-            + b"\x04\x00"
-            + b"\x02\x02\x02\x02"
-            + b"\x00" * 4
-            + b"\x01"
-            + b"\x00\x00"
-            + b"\x07\x00"
-            + b"Kitchen"
+        room_data = build_message_body(
+            5,
+            [
+                (TLVCode.COUNT, b"\x02"),
+                (TLVCode.ROOM_REF, b"\x01\x01\x01\x01" + b"\x00" * 4),
+                (TLVCode.TYPE, b"\x03"),
+                (TLVCode.NAME, b"Living"),
+                (TLVCode.ROOM_REF, b"\x02\x02\x02\x02" + b"\x00" * 4),
+                (TLVCode.TYPE, b"\x01"),
+                (TLVCode.NAME, b"Kitchen"),
+            ],
         )
         hub.response_roomlist(room_data)
         assert len(hub.rooms) == 2
 
+    def test_response_roomlist_record_order_independent(self, hub):
+        message = build_message_body(
+            5,
+            [
+                (TLVCode.NAME, b"Living"),
+                (TLVCode.TYPE, b"\x03"),
+                (TLVCode.ROOM_REF, b"\x01\x01\x01\x01" + b"\x00" * 4),
+            ],
+        )
+        hub.response_roomlist(message)
+        assert hub.rooms[b"\x01\x01\x01\x01"].name == "Living"
+        assert hub.rooms[b"\x01\x01\x01\x01"].icon == 3
+
     def test_response_rollerlist(self, hub):
-        message = (
-            b"\x00" * 2
-            + b"\x00" * 10
-            + b"\x01"
-            + b"\x00" * 4
-            + b"\x01\x00\x00\x00\x00\x00"
-            + b"\x00\x00"
-            + b"\x04\x00"
-            + b"\x01\x00\x00\x00"
-            + b"\x00" * 4
-            + b"\x01"
-            + b"\x00" * 2
-            + b"\x06\x00"
-            + b"Blind1"
-            + b"\x00" * 8
-            + b"\x02\x00"
-            + b"S1"
-            + b"\x00\x00\x00\x00"
-            + b"\x12"
-            + b"\x00\x00\x00\x00\x00"
-            + b"\x00"
+        message = build_message_body(
+            5,
+            [
+                (TLVCode.COUNT, b"\x01"),
+                (TLVCode.ROLLER_ID, utils.pack_int(1, 6)),
+                (TLVCode.ROOM_REF, b"\x01\x00\x00\x00" + b"\x00" * 4),
+                (TLVCode.TYPE, b"\x01"),
+                (TLVCode.NAME, b"Blind1"),
+                (TLVCode.SERIAL, b"S1"),
+                (TLVCode.MOVE_VALUE, b"\x12"),
+                (TLVCode.POSITION_BLOB, b"\x03\x00\x00"),
+            ],
         )
         hub.response_rollerlist(message)
         assert 1 in hub.rollers
@@ -356,19 +352,14 @@ class TestHubResponseHandlers:
         assert roller.closed_percent == 100
 
     def test_response_scenelist(self, hub):
-        message = (
-            b"\x00" * 12
-            + b"\x01"
-            + b"\x00\x00"
-            + b"\x04\x00"
-            + b"\x01\x01\x01\x01"
-            + b"\x00" * 4
-            + b"\x02"
-            + b"\x00\x00"
-            + b"\x06\x00"
-            + b"Scene1"
-            + b"\x00" * 5
-            + b"\x00\x00"
+        message = build_message_body(
+            5,
+            [
+                (TLVCode.COUNT, b"\x01"),
+                (TLVCode.SCENE_ID, b"\x01\x01\x01\x01" + b"\x00" * 4),
+                (TLVCode.TYPE, b"\x02"),
+                (TLVCode.NAME, b"Scene1"),
+            ],
         )
         hub.response_scenelist(message)
         assert len(hub.scenes) == 1
@@ -379,33 +370,21 @@ class TestHubResponseHandlers:
     def test_response_timerlist_device_timer(self, hub):
         roller_mock = MagicMock()
         hub.rollers[1] = roller_mock
-        message = (
-            b"\x00" * 12
-            + b"\x01"
-            + b"\x00\x00"
-            + b"\x04\x00"
-            + b"\x01\x01\x01\x01"
-            + b"\x00" * 4
-            + b"\x03"
-            + b"\x00\x00"
-            + b"\x06\x00"
-            + b"Timer1"
-            + b"\x00" * 4
-            + b"\x01"
-            + b"\x00" * 4
-            + b"\x07"
-            + b"\x00" * 4
-            + b"\x1e"
-            + b"\x00" * 4
-            + b"\x7f"
-            + b"\x00" * 4
-            + b"\x00\x00"
-            + b"\x00\x01\x03\x01"
-            + b"\x00" * 8
-            + b"\x32"
-            + b"\x00" * 5
-            + b"\x01\x00\x00\x00\x00\x00"
-            + b"\x00\x00"
+        message = build_message_body(
+            5,
+            [
+                (TLVCode.COUNT, b"\x01"),
+                (TLVCode.TIMER_ID, b"\x01\x01\x01\x01"),
+                (TLVCode.TYPE, b"\x03"),
+                (TLVCode.NAME, b"Timer1"),
+                (TLVCode.TIMER_STATE, b"\x01"),
+                (TLVCode.TIMER_HOUR, b"\x07"),
+                (TLVCode.TIMER_MINUTE, b"\x1e"),
+                (TLVCode.TIMER_DAYS, b"\x7f"),
+                (TLVCode.TIMER_TYPE, b"\x00\x01\x03\x01"),
+                (TLVCode.ROLLER_ID, utils.pack_int(1, 6)),
+                (TLVCode.POSITION_BLOB, b"\x03\x32\x00"),
+            ],
         )
         hub.response_timerlist(message)
         assert len(hub.timers) == 1
@@ -413,31 +392,20 @@ class TestHubResponseHandlers:
     def test_response_timerlist_scene_timer(self, hub):
         scene_mock = MagicMock()
         hub.scenes[b"\x01\x01\x01\x01"] = scene_mock
-        message = (
-            b"\x00" * 12
-            + b"\x01"
-            + b"\x00\x00"
-            + b"\x04\x00"
-            + b"\x05\x05\x05\x05"
-            + b"\x00" * 4
-            + b"\x01"
-            + b"\x00\x00"
-            + b"\x08\x00"
-            + b"SceneTim"
-            + b"\x00" * 4
-            + b"\x01"
-            + b"\x00" * 4
-            + b"\x06"
-            + b"\x00" * 4
-            + b"\x15"
-            + b"\x00" * 4
-            + b"\x3f"
-            + b"\x00" * 4
-            + b"\x00\x00"
-            + b"\x00\x00\x10\x02"
-            + b"\x04\x00"
-            + b"\x01\x01\x01\x01"
-            + b"\x00\x00"
+        message = build_message_body(
+            5,
+            [
+                (TLVCode.COUNT, b"\x01"),
+                (TLVCode.TIMER_ID, b"\x05\x05\x05\x05"),
+                (TLVCode.TYPE, b"\x01"),
+                (TLVCode.NAME, b"SceneTim"),
+                (TLVCode.TIMER_STATE, b"\x01"),
+                (TLVCode.TIMER_HOUR, b"\x06"),
+                (TLVCode.TIMER_MINUTE, b"\x15"),
+                (TLVCode.TIMER_DAYS, b"\x3f"),
+                (TLVCode.TIMER_TYPE, b"\x00\x00\x10\x02"),
+                (TLVCode.SCENE_ID, b"\x01\x01\x01\x01" + b"\x00" * 4),
+            ],
         )
         hub.response_timerlist(message)
         assert len(hub.timers) == 1
@@ -1191,3 +1159,54 @@ class TestHubConfig:
         mock_transport.send.assert_called_with(
             const.HEADER + CommandType.PING.to_bytes(4, "big")
         )
+
+    def test_response_rollerlist_record_order_independent(self, hub):
+        message = build_message_body(
+            5,
+            [
+                (TLVCode.NAME, b"Blind1"),
+                (TLVCode.SERIAL, b"S1"),
+                (TLVCode.MOVE_VALUE, b"\x12"),
+                (TLVCode.ROLLER_ID, utils.pack_int(1, 6)),
+                (TLVCode.TYPE, b"\x01"),
+            ],
+        )
+        hub.response_rollerlist(message)
+        roller = hub.rollers[1]
+        assert roller.name == "Blind1"
+        assert roller.serial == "S1"
+        assert roller.type == 1
+        assert roller.closed_percent == 100
+
+    def test_response_scenelist_record_order_independent(self, hub):
+        message = build_message_body(
+            5,
+            [
+                (TLVCode.NAME, b"Scene1"),
+                (TLVCode.TYPE, b"\x02"),
+                (TLVCode.SCENE_ID, b"\x01\x01\x01\x01" + b"\x00" * 4),
+            ],
+        )
+        hub.response_scenelist(message)
+        scene = hub.scenes[b"\x01\x01\x01\x01"]
+        assert scene.name == "Scene1"
+        assert scene.icon == 2
+
+    def test_response_timerlist_record_order_independent(self, hub):
+        roller_mock = MagicMock()
+        hub.rollers[1] = roller_mock
+        message = build_message_body(
+            5,
+            [
+                (TLVCode.NAME, b"Timer1"),
+                (TLVCode.TIMER_TYPE, b"\x00\x01\x03\x01"),
+                (TLVCode.TIMER_ID, b"\x01\x01\x01\x01"),
+                (TLVCode.ROLLER_ID, utils.pack_int(1, 6)),
+                (TLVCode.TIMER_STATE, b"\x01"),
+            ],
+        )
+        hub.response_timerlist(message)
+        timer = hub.timers[b"\x01\x01\x01\x01"]
+        assert timer.name == "Timer1"
+        assert timer.state == 1
+        assert timer.entity is roller_mock

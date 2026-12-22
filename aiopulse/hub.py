@@ -408,66 +408,80 @@ class Hub(CallbackMixin):
 
     def response_roomlist(self, message: bytes) -> None:
         """Receive room list."""
-        if len(message) < 12:
+        _, records = utils.parse_envelope(message)
+        if not records:
             raise errors.InvalidResponseException(
                 f"Room list message too short: {len(message)} bytes",
                 response=message,
             )
-        ptr = 12
-        room_count, ptr = utils.unpack_int(message, ptr, 1)
-        for _ in range(room_count):
-            _, ptr = utils.unpack_bytes(message, ptr, 2)
-            room_id, ptr = utils.unpack_bytes(message, ptr)
-            _, ptr = utils.unpack_bytes(message, ptr, 4)
-            icon, ptr = utils.unpack_int(message, ptr, 1)
-            _, ptr = utils.unpack_bytes(message, ptr, 2)
-            room_name, ptr = utils.unpack_string(message, ptr)
+        entries: list[dict[int, bytes]] = [{}]
+        for code, value in records:
+            if code == TLVCode.COUNT:
+                continue
+            if code == TLVCode.ROOM_REF and TLVCode.ROOM_REF in entries[-1]:
+                entries.append({})
+            if code in (TLVCode.ROOM_REF, TLVCode.TYPE, TLVCode.NAME):
+                entries[-1][code] = value
+            else:
+                _LOGGER.debug(f"{self.host}: room record 0x{code:04x}: {value.hex()}")
+        for entry in entries:
+            room_id = entry.get(TLVCode.ROOM_REF, b"")[:4]
+            if not room_id:
+                continue
             if room_id not in self.rooms:
                 self.rooms[room_id] = aiopulse.Room(self, room_id)
-            self.rooms[room_id].icon = icon
-            self.rooms[room_id].name = room_name
-            _LOGGER.info(f"{self.host}: Room updated: {self.rooms[room_id]}")
+            room = self.rooms[room_id]
+            room.icon = entry.get(TLVCode.TYPE, b"\x00")[0]
+            room.name = entry.get(TLVCode.NAME, b"").decode("utf-8", "ignore")
+            _LOGGER.info(f"{self.host}: Room updated: {room}")
         self.notify_callback(const.UpdateType.rooms)
 
     def response_rollerlist(self, message: bytes) -> None:
         """Receive roller blind list."""
-        if len(message) < 12:
+        _, records = utils.parse_envelope(message)
+        if not records:
             raise errors.InvalidResponseException(
                 f"Roller list message too short: {len(message)} bytes",
                 response=message,
             )
-        ptr = 2  # sequence?
-        ptr += 10
-        roller_count, ptr = utils.unpack_int(message, ptr, 1)
-        for _ in range(roller_count):
-            start = ptr
-            ptr += 4  # unknown field
-            roller_id, ptr = utils.unpack_int(message, ptr, 6)
-            ptr += 2  # unknown field
-            room_id, ptr = utils.unpack_bytes(message, ptr)
-            ptr += 4  # unknown field
-            roller_type, ptr = utils.unpack_int(message, ptr, 1)
-            ptr += 2  # unknown field
-            roller_name, ptr = utils.unpack_string(message, ptr)
-            ptr += 8  # unknown field
-            roller_serial, ptr = utils.unpack_string(message, ptr)
-            roller_percent, ptr = utils.unpack_roller_percent(message, ptr)
-            roller_flags, ptr = utils.unpack_int(message, ptr, 1)
-
-            _LOGGER.debug(f"{message[start:ptr].hex()}")
+        entries: list[dict[int, bytes]] = [{}]
+        for code, value in records:
+            if code == TLVCode.COUNT:
+                continue
+            if code == TLVCode.ROLLER_ID and TLVCode.ROLLER_ID in entries[-1]:
+                entries.append({})
+            if code in (
+                TLVCode.ROLLER_ID,
+                TLVCode.ROOM_REF,
+                TLVCode.TYPE,
+                TLVCode.NAME,
+                TLVCode.SERIAL,
+                TLVCode.MOVE_VALUE,
+                TLVCode.POSITION_BLOB,
+            ):
+                entries[-1][code] = value
+            else:
+                _LOGGER.debug(
+                    f"{self.host}: roller record 0x{code:04x}: {value.hex()}"
+                )
+        for entry in entries:
+            if TLVCode.ROLLER_ID not in entry:
+                continue
+            roller_id = utils.unpack_int(entry[TLVCode.ROLLER_ID], 0, 6)[0]
             if roller_id not in self.rollers:
                 self.rollers[roller_id] = aiopulse.Roller(self, roller_id)
             roller = self.rollers[roller_id]
-            roller.name = roller_name
-            roller.serial = roller_serial
-            roller.room_id = room_id
-            roller.type = roller_type
-            if room_id in self.rooms:
-                roller.room = self.rooms[room_id]
+            roller.name = entry.get(TLVCode.NAME, b"").decode("utf-8", "ignore")
+            roller.serial = entry.get(TLVCode.SERIAL, b"").decode("utf-8", "ignore")
+            roller.room_id = entry.get(TLVCode.ROOM_REF, b"")[:4]
+            roller.type = entry.get(TLVCode.TYPE, b"\x00")[0]
+            if roller.room_id in self.rooms:
+                roller.room = self.rooms[roller.room_id]
             else:
                 roller.room = None
-            roller.closed_percent = roller_percent
-            roller.flags = roller_flags
+            roller.closed_percent, roller.flags = utils.percent_from_records(
+                list(entry.items())
+            )
             _LOGGER.info(f"{self.host}: Roller updated: {roller}")
             roller.notify_callback()
 
@@ -475,75 +489,87 @@ class Hub(CallbackMixin):
 
     def response_scenelist(self, message: bytes) -> None:
         """Receive scene list."""
-        if len(message) < 12:
+        _, records = utils.parse_envelope(message)
+        if not records:
             raise errors.InvalidResponseException(
                 f"Scene list message too short: {len(message)} bytes",
                 response=message,
             )
-        ptr = 0
-        _, ptr = utils.unpack_bytes(message, ptr, 12)
-        scene_count, ptr = utils.unpack_int(message, ptr, 1)
-        for _ in range(scene_count):
-            _, ptr = utils.unpack_bytes(message, ptr, 2)
-            scene_id, ptr = utils.unpack_bytes(message, ptr)
-            _, ptr = utils.unpack_bytes(message, ptr, 4)
-            icon, ptr = utils.unpack_int(message, ptr, 1)
-            _, ptr = utils.unpack_bytes(message, ptr, 2)
-            scene_name, ptr = utils.unpack_string(message, ptr)
-            _, ptr = utils.unpack_bytes(message, ptr, 5)
-            # Not sure what is being read next but it seems to be variable
-            while message[ptr : ptr + 2] == b"R\x02":
-                _, ptr = utils.unpack_bytes(message, ptr, 2)
-                _, ptr = utils.unpack_bytes(message, ptr)
-
+        entries: list[dict[int, bytes]] = [{}]
+        for code, value in records:
+            if code == TLVCode.COUNT:
+                continue
+            if code == TLVCode.SCENE_ID and TLVCode.SCENE_ID in entries[-1]:
+                entries.append({})
+            if code in (
+                TLVCode.SCENE_ID,
+                TLVCode.TYPE,
+                TLVCode.NAME,
+                TLVCode.SCENE_MODE,
+            ):
+                entries[-1][code] = value
+            else:
+                _LOGGER.debug(f"{self.host}: scene record 0x{code:04x}: {value.hex()}")
+        for entry in entries:
+            scene_id = entry.get(TLVCode.SCENE_ID, b"")[:4]
+            if not scene_id:
+                continue
             if scene_id not in self.scenes:
                 self.scenes[scene_id] = aiopulse.Scene(self, scene_id)
-            self.scenes[scene_id].icon = icon
-            self.scenes[scene_id].name = scene_name
-            _LOGGER.info(f"{self.host}: Scene updated: {self.scenes[scene_id]}")
-        _, ptr = utils.unpack_bytes(message, ptr, 2)
+            scene = self.scenes[scene_id]
+            scene.icon = entry.get(TLVCode.TYPE, b"\x00")[0]
+            scene.name = entry.get(TLVCode.NAME, b"").decode("utf-8", "ignore")
+            scene.mode = entry.get(TLVCode.SCENE_MODE, b"\x00")[0]
+            _LOGGER.info(f"{self.host}: Scene updated: {scene}")
         self.notify_callback(const.UpdateType.scenes)
 
     def response_timerlist(self, message: bytes) -> None:
         """Receive timer list."""
-        if len(message) < 12:
+        _, records = utils.parse_envelope(message)
+        if not records:
             raise errors.InvalidResponseException(
                 f"Timer list message too short: {len(message)} bytes",
                 response=message,
             )
-        ptr = 0
-        _, ptr = utils.unpack_bytes(message, ptr, 12)
-        timer_count, ptr = utils.unpack_int(message, ptr, 1)
-        for _ in range(timer_count):
-            _, ptr = utils.unpack_bytes(message, ptr, 2)
-            timer_id, ptr = utils.unpack_bytes(message, ptr)
-            _, ptr = utils.unpack_bytes(message, ptr, 4)
-            icon, ptr = utils.unpack_int(message, ptr, 1)
-            _, ptr = utils.unpack_bytes(message, ptr, 2)
-            timer_name, ptr = utils.unpack_string(message, ptr)
-            _, ptr = utils.unpack_bytes(message, ptr, 4)  # '   !\x02\x01\x00'
-            state, ptr = utils.unpack_int(message, ptr, 1)
-            _, ptr = utils.unpack_bytes(message, ptr, 4)  # '   ;\x02\x01\x00'
-            hour, ptr = utils.unpack_int(message, ptr, 1)
-            _, ptr = utils.unpack_bytes(message, ptr, 4)  # '   <\x02\x01\x00'
-            minute, ptr = utils.unpack_int(message, ptr, 1)
-            _, ptr = utils.unpack_bytes(message, ptr, 4)  # '   "\x02\x04\x00'
-            days, ptr = utils.unpack_int(message, ptr, 1)
-            _, ptr = utils.unpack_bytes(message, ptr, 4)  # '\x00\x00\x00   ='
-            _, ptr = utils.unpack_bytes(message, ptr, 2)  # '\x02\x01'
-            timer_type, ptr = utils.unpack_bytes(message, ptr, 4)
-
+        entries: list[dict[int, bytes]] = [{}]
+        for code, value in records:
+            if code == TLVCode.COUNT:
+                continue
+            if code == TLVCode.TIMER_ID and TLVCode.TIMER_ID in entries[-1]:
+                entries.append({})
+            if code in (
+                TLVCode.TIMER_ID,
+                TLVCode.TYPE,
+                TLVCode.NAME,
+                TLVCode.TIMER_STATE,
+                TLVCode.TIMER_HOUR,
+                TLVCode.TIMER_MINUTE,
+                TLVCode.TIMER_DAYS,
+                TLVCode.TIMER_TYPE,
+                TLVCode.ROLLER_ID,
+                TLVCode.SCENE_ID,
+                TLVCode.POSITION_BLOB,
+            ):
+                entries[-1][code] = value
+            else:
+                _LOGGER.debug(f"{self.host}: timer record 0x{code:04x}: {value.hex()}")
+        for entry in entries:
+            timer_id = entry.get(TLVCode.TIMER_ID, b"")
+            if not timer_id:
+                continue
+            timer_name = entry.get(TLVCode.NAME, b"").decode("utf-8", "ignore")
+            timer_type = entry.get(TLVCode.TIMER_TYPE, b"")
             entity: aiopulse.Roller | aiopulse.Scene | None = None
             if timer_type == b"\x00\x01\x03\x01":  # Device Timer
-                _, ptr = utils.unpack_bytes(message, ptr, 8)
-                percent, ptr = utils.unpack_int(message, ptr, 1)
-                _, ptr = utils.unpack_bytes(message, ptr, 5)
-                roller_id, ptr = utils.unpack_int(message, ptr, 6)
+                roller_id = utils.unpack_int(
+                    entry.get(TLVCode.ROLLER_ID, b"\x00" * 6), 0, 6
+                )[0]
+                percent = utils.percent_from_records(list(entry.items()))[0]
                 _LOGGER.debug(f"Timer {timer_name} at {percent}%")
                 if roller_id in self.rollers:
                     entity = self.rollers[roller_id]
             elif timer_type == b"\x00\x00\x10\x02":  # Scene Timer
-                scene_id, ptr = utils.unpack_bytes(message, ptr)
+                scene_id = entry.get(TLVCode.SCENE_ID, b"")[:4]
                 if scene_id in self.scenes:
                     entity = self.scenes[scene_id]
             else:
@@ -554,16 +580,16 @@ class Hub(CallbackMixin):
 
             if timer_id not in self.timers:
                 self.timers[timer_id] = aiopulse.Timer(self, timer_id)
-            self.timers[timer_id].icon = icon
-            self.timers[timer_id].name = timer_name
-            self.timers[timer_id].state = state
-            self.timers[timer_id].hour = hour
-            self.timers[timer_id].minute = minute
-            self.timers[timer_id].days = days
-            self.timers[timer_id].entity = entity
+            timer = self.timers[timer_id]
+            timer.icon = entry.get(TLVCode.TYPE, b"\x00")[0]
+            timer.name = timer_name
+            timer.state = entry.get(TLVCode.TIMER_STATE, b"\x00")[0]
+            timer.hour = entry.get(TLVCode.TIMER_HOUR, b"\x00")[0]
+            timer.minute = entry.get(TLVCode.TIMER_MINUTE, b"\x00")[0]
+            timer.days = entry.get(TLVCode.TIMER_DAYS, b"\x00")[0]
+            timer.entity = entity
 
-            _LOGGER.info(f"Timer added: {self.timers[timer_id]}")
-        _, ptr = utils.unpack_bytes(message, ptr, 2)
+            _LOGGER.info(f"Timer added: {timer}")
         self.notify_callback(const.UpdateType.timers)
 
     def response_authinfo(self, message: bytes) -> None:

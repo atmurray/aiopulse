@@ -73,6 +73,7 @@ class TLVCode(IntEnum):
     ROOM_REF = 0x0200
     SCENE_ID = 0x0210
     SCENE_MODE = 0x0213
+    TIMER_ID = 0x0220
     TIMER_STATE = 0x0221
     TIMER_DAYS = 0x0222
     SCENE_TAIL = 0x0252
