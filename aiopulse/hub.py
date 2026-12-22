@@ -68,6 +68,7 @@ class Hub(CallbackMixin):
         self.handshake: asyncio.Event = asyncio.Event()
         self.command_lock: asyncio.Lock = asyncio.Lock()
         self._ack_event: asyncio.Event = asyncio.Event()
+        self.update_complete: asyncio.Event = asyncio.Event()
         self._recv_buffer: bytes = b""
         self.response_task: asyncio.Task[None] | None = None
         self.running: bool = False
@@ -593,6 +594,7 @@ class Hub(CallbackMixin):
             timer.entity = entity
 
             _LOGGER.info(f"Timer added: {timer}")
+        self.update_complete.set()
         self.notify_callback(const.UpdateType.timers)
 
     def response_authinfo(self, message: bytes) -> None:
@@ -836,6 +838,7 @@ class Hub(CallbackMixin):
 
     async def update(self) -> None:
         """Update all hub information (includes scenes, rooms, and rollers)."""
+        self.update_complete.clear()
         await self.send_command(
             CommandType.GET_HUB_INFO.to_bytes(4, "big"),
             bytes.fromhex("F000"),

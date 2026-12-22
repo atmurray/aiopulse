@@ -21,6 +21,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The command sequence counter increments per message and wraps to 1 (never 0)
 
 ### Fixed
+- Initial health checks now wait for the hub's connect-time update stream to finish instead of racing it (the hub drops requests sent mid-stream)
 - Inbound message checksums are now validated (corrupt frames are rejected instead of parsed)
 - Health response matching now follows the sequence wrap rule (counter wrap yields 1, never 0)
 - Inbound frames split across TCP reads were discarded as protocol errors; frames are now reassembled and a closed connection is reported instead of spinning

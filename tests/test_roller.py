@@ -420,9 +420,33 @@ class TestRollerHealthUpdater:
         hub_mock.health_interval = 3600
         hub_mock.health_retry_min = 30
         hub_mock.health_retry_max = 3600
+        hub_mock.update_complete = asyncio.Event()
+        hub_mock.update_complete.set()
         r = Roller(hub_mock, 123)
         r.health_task = MagicMock()
         yield r
+
+    @pytest.mark.asyncio
+    async def test_health_updater_waits_for_update_stream(self, roller):
+        roller.hub.update_complete.clear()
+        calls = []
+
+        async def record():
+            calls.append(1)
+            raise asyncio.CancelledError
+
+        roller.get_health = record
+        task = asyncio.create_task(roller.health_updater())
+        await asyncio.sleep(0.01)
+        assert calls == []
+        roller.hub.update_complete.set()
+        await asyncio.sleep(0.01)
+        assert len(calls) == 1
+        task.cancel()
+        try:
+            await task
+        except asyncio.CancelledError:
+            pass
 
     @pytest.mark.asyncio
     async def test_backoff_progression(self, roller):
@@ -503,6 +527,7 @@ class TestPackageExports:
 
         assert aiopulse.HealthStatus is HealthStatus
         assert "HealthStatus" in aiopulse.__all__
+
 
 
 
