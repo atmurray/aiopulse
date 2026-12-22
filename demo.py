@@ -228,6 +228,11 @@ class HubPrompt(cmd.Cmd):
         self.running = False
         return True
 
+    async def shutdown(self) -> None:
+        """Stop all hubs and their tasks cleanly."""
+        for hub in self.hubs.values():
+            await hub.stop()
+
     def cmdloop(self, intro: str | None = None) -> None:
         """Override cmdloop to handle Ctrl+C and EOF."""
         try:
@@ -255,6 +260,7 @@ async def main() -> None:
     except asyncio.CancelledError:
         pass
 
+    await prompt.shutdown()
     print("Program exited cleanly")
 
 

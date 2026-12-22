@@ -2,6 +2,9 @@
 
 import asyncio
 import logging
+from unittest.mock import AsyncMock, MagicMock
+
+import pytest
 
 import demo
 
@@ -30,3 +33,15 @@ class TestDemoLogCommand:
         assert (
             logging.getLogger("aiopulse.roller").getEffectiveLevel() == logging.WARNING
         )
+
+    @pytest.mark.asyncio
+    async def test_shutdown_stops_all_hubs(self):
+        prompt = demo.HubPrompt(asyncio.new_event_loop())
+        hub1 = MagicMock()
+        hub1.stop = AsyncMock()
+        hub2 = MagicMock()
+        hub2.stop = AsyncMock()
+        prompt.hubs = {"a": hub1, "b": hub2}
+        await prompt.shutdown()
+        hub1.stop.assert_awaited_once()
+        hub2.stop.assert_awaited_once()
