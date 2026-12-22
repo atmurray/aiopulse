@@ -6,6 +6,8 @@ import pytest
 from aiopulse.errors import InvalidResponseException
 from aiopulse.utils import (
     battery_from_voltage,
+    decode_tlvs,
+    encode_tlv,
     frame_length,
     pack_int,
     unpack_bytes,
@@ -170,3 +172,23 @@ class TestBatteryFromVoltage:
     def test_clamps(self):
         assert battery_from_voltage(13.5) == 100
         assert battery_from_voltage(9.0) == 0
+
+class TestTlv:
+    def test_encode_layout(self):
+        assert encode_tlv(0x0241, b"\x0e") == bytes.fromhex("410201000e")
+
+    def test_round_trip(self):
+        data = encode_tlv(0x0241, b"\x0e") + encode_tlv(0x0243, b"\x00" * 14)
+        assert decode_tlvs(data) == [(0x0241, b"\x0e"), (0x0243, b"\x00" * 14)]
+
+    def test_stops_at_terminator(self):
+        data = encode_tlv(0x0241, b"\x0e") + b"\xff\x00"
+        assert decode_tlvs(data) == [(0x0241, b"\x0e")]
+
+    def test_stops_at_end(self):
+        data = encode_tlv(0x0242, b"\x04")
+        assert decode_tlvs(data) == [(0x0242, b"\x04")]
+
+    def test_truncated_record_raises(self):
+        with pytest.raises(InvalidResponseException):
+            decode_tlvs(bytes.fromhex("41020a000e"))

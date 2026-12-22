@@ -178,3 +178,46 @@ def battery_from_voltage(voltage: float) -> int:
             percent = low_p + (cell - low_v) * (high_p - low_p) / (high_v - low_v)
             return round(percent)
     return 0
+
+def encode_tlv(code: int, value: bytes) -> bytes:
+    """Encode one record: LE u16 code, LE u16 length, then value.
+
+    Args:
+        code: Record code.
+        value: Record value bytes.
+
+    Returns:
+        Encoded record bytes.
+    """
+    return pack_int(code, 2) + pack_int(len(value), 2) + value
+
+
+def decode_tlvs(data: bytes) -> list[tuple[int, bytes]]:
+    """Decode consecutive records from data into (code, value) pairs.
+
+    Stops at a record whose code begins with 0xff (the message
+    terminator) or at the end of the data.
+
+    Args:
+        data: Bytes buffer containing consecutive records.
+
+    Returns:
+        List of (code, value) tuples in wire order.
+
+    Raises:
+        InvalidResponseException: If a record length extends past the data.
+    """
+    records: list[tuple[int, bytes]] = []
+    i = 0
+    while i + 4 <= len(data):
+        code, ptr = unpack_int(data, i, 2)
+        if code & 0xFF == 0xFF:
+            break
+        length, ptr = unpack_int(data, ptr, 2)
+        if i + 4 + length > len(data):
+            raise InvalidResponseException(
+                f"Truncated record 0x{code:04x}", response=data[i:]
+            )
+        records.append((code, data[ptr : ptr + length]))
+        i = ptr + length
+    return records

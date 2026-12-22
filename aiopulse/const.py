@@ -58,4 +58,12 @@ class ResponseType(IntEnum):
     GET_ROLLERS = 0x03000091
 
 
+class TLVCode(IntEnum):
+    """TLV record codes used in message bodies."""
+
+    READ_COUNT = 0x0241
+    READ_ADDRESS = 0x0242
+    READ_DATA = 0x0243
+
+
 HEADER = bytes.fromhex("00000003")

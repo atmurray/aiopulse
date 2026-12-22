@@ -7,7 +7,8 @@ import pytest
 
 import aiopulse.const as const
 import aiopulse.transport
-from aiopulse.const import CommandType, ResponseType
+import aiopulse.utils as utils
+from aiopulse.const import CommandType, ResponseType, TLVCode
 from aiopulse.errors import (
     CannotConnectException,
     InvalidResponseException,
@@ -15,6 +16,7 @@ from aiopulse.errors import (
     NotRunningException,
 )
 from aiopulse.hub import Hub
+from tests.conftest import build_health_response
 
 
 # Helper to create a valid parseable ping response payload
@@ -464,20 +466,24 @@ class TestHubResponseHandlers:
         roller_mock.notify_callback = MagicMock()
         roller_mock.health_updated = MagicMock()
         hub.rollers[1] = roller_mock
+        hub.response_rollerhealth(build_health_response(1, 5))
+        assert roller_mock.battery == 1
+        assert roller_mock.battery_voltage == 10.0
+        assert roller_mock.health_updated.call_args.args == (5,)
+
+    def test_response_rollerhealth_record_order_independent(self, hub):
+        roller_mock = MagicMock()
+        roller_mock.notify_callback = MagicMock()
+        roller_mock.health_updated = MagicMock()
+        hub.rollers[1] = roller_mock
+        register = b"\x00" + b"\xb4\x64\x28" + b"\x0a\x00" + b"\x00" * 6 + b"\x09\x44"
         message = (
-            b"\x00" * 12
-            + b"\x01\x00\x00\x00\x00\x00"
-            + b"A"
-            + b"\x00" * 4
-            + b"B"
-            + b"\x00" * 4
-            + b"C"
-            + b"\x00" * 4
-            + b"\x00" * 3
-            + b"\x0a"
-            + b"\x00"
-            + b"\x00" * 8
-            + b"\x00\x00"
+            utils.pack_int(5, 2)
+            + b"\x00" * 6
+            + b"\x01\x01\x06\x00"
+            + utils.pack_int(1, 6)
+            + utils.encode_tlv(TLVCode.READ_DATA, register)
+            + b"\xff\x00"
         )
         hub.response_rollerhealth(message)
         assert roller_mock.battery == 1

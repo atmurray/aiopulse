@@ -4,6 +4,8 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import pytest
 
 import aiopulse.transport
+import aiopulse.utils as utils
+from aiopulse.const import TLVCode
 from aiopulse.hub import Hub
 
 
@@ -52,3 +54,17 @@ def mock_discover_client():
     client.receive = AsyncMock()
     client.close = AsyncMock()
     return client
+
+def build_health_response(roller_id: int, response_sn: int) -> bytes:
+    """Build a response_rollerhealth message: envelope + TLV records."""
+    register = b"\x00" + b"\xb4\x64\x28" + b"\x0a\x00" + b"\x00" * 6 + b"\x09\x44"
+    return (
+        utils.pack_int(response_sn, 2)
+        + b"\x00" * 6
+        + b"\x01\x01\x06\x00"
+        + utils.pack_int(roller_id, 6)
+        + utils.encode_tlv(TLVCode.READ_COUNT, b"\x0e")
+        + utils.encode_tlv(TLVCode.READ_ADDRESS, b"\x04")
+        + utils.encode_tlv(TLVCode.READ_DATA, register)
+        + b"\xff\x00"
+    )

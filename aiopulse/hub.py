@@ -12,7 +12,7 @@ import aiopulse.errors as errors
 import aiopulse.transport
 import aiopulse.utils as utils
 from aiopulse.callbacks import CallbackMixin
-from aiopulse.const import CommandType, ResponseType
+from aiopulse.const import CommandType, ResponseType, TLVCode
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -607,28 +607,20 @@ class Hub(CallbackMixin):
         response_sn, _ = utils.unpack_int(message, 0, 2)
         ptr = 12
         roller_id, ptr = utils.unpack_int(message, ptr, 6)
-        # letter A and then 4 bytes
-        unknown, ptr = utils.unpack_bytes(message, ptr, 5)
-        _LOGGER.debug(f"{unknown.hex()}")
-        # letter B and then 4 bytes
-        unknown, ptr = utils.unpack_bytes(message, ptr, 5)
-        _LOGGER.debug(f"{unknown.hex()}")
-        # letter C and then 4 bytes
-        unknown, ptr = utils.unpack_bytes(message, ptr, 5)
-        _LOGGER.debug(f"{unknown.hex()}")
-        # unknown
-        unknown, ptr = utils.unpack_bytes(message, ptr, 3)
-        _LOGGER.debug(f"{unknown.hex()}")
-        # battery level
-        charge_int, ptr = utils.unpack_int(message, ptr, 1)
-        charge_fraction, ptr = utils.unpack_int(message, ptr, 1)
+        records = utils.decode_tlvs(message[ptr:])
+        for code, value in records:
+            _LOGGER.debug(f"{self.host}: record 0x{code:04x}: {value.hex()}")
+        read_data = next(
+            (value for code, value in records if code == TLVCode.READ_DATA), None
+        )
+        if read_data is None or len(read_data) < 6:
+            raise errors.InvalidResponseException(
+                "Missing register data in health response", response=message
+            )
+        charge_int, charge_fraction = read_data[4], read_data[5]
         charge: float = charge_int + charge_fraction / 256.0
         roller_battery = utils.battery_from_voltage(charge)
         _LOGGER.debug(f"Battery: {charge} {roller_battery}")
-        # unknown
-        unknown, ptr = utils.unpack_bytes(message, ptr, 8)
-        _LOGGER.debug(f"{unknown.hex()}")
-        ptr += 2  # checksum
         if roller_id in self.rollers:
             self.rollers[roller_id].battery_voltage = charge
             self.rollers[roller_id].battery = roller_battery

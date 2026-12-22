@@ -5,27 +5,9 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import pytest
 
 import aiopulse.utils as utils
+from aiopulse.const import TLVCode
 from aiopulse.roller import HealthStatus, Roller
-
-
-def build_health_response(roller_id: int, response_sn: int) -> bytes:
-    """Build a response_rollerhealth payload: LE(request_sn + 1) then roller id."""
-    return (
-        utils.pack_int(response_sn, 2)
-        + b"\x00" * 10
-        + utils.pack_int(roller_id, 6)
-        + b"A"
-        + b"\x00" * 4
-        + b"B"
-        + b"\x00" * 4
-        + b"C"
-        + b"\x00" * 4
-        + b"\x00" * 3
-        + b"\x0a"
-        + b"\x00"
-        + b"\x00" * 8
-        + b"\x00\x00"
-    )
+from tests.conftest import build_health_response
 
 
 class TestRoller:
@@ -152,6 +134,24 @@ class TestRoller:
         assert status is HealthStatus.OK
         label = roller.hub.send_command.await_args.kwargs["label"]
         assert "sending health check for roller 123" in label
+
+    @pytest.mark.asyncio
+    async def test_get_health_builds_register_read(self, roller):
+        captured = {}
+
+        async def capture(command, message_type, message, **kwargs):
+            captured["message"] = message
+            roller.health_updated()
+            return 4
+
+        roller.hub.send_command = AsyncMock(side_effect=capture)
+        status = await roller.get_health()
+        assert status is HealthStatus.OK
+        records = utils.decode_tlvs(captured["message"][16:-1])
+        assert records == [
+            (TLVCode.READ_COUNT, b"\x0e"),
+            (TLVCode.READ_ADDRESS, b"\x04"),
+        ]
 
     @pytest.mark.asyncio
     async def test_get_health_failed_on_oserror(self, roller):

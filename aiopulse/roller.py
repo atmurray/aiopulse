@@ -8,7 +8,7 @@ from enum import Enum
 from typing import TYPE_CHECKING
 
 import aiopulse.utils as utils
-from aiopulse.const import CommandType
+from aiopulse.const import CommandType, TLVCode
 from aiopulse.entities import HubEntity
 
 if TYPE_CHECKING:
@@ -16,6 +16,9 @@ if TYPE_CHECKING:
     from aiopulse.room import Room
 
 _LOGGER = logging.getLogger(__name__)
+
+HEALTH_REGISTER_ADDRESS = 4
+HEALTH_REGISTER_COUNT = 14
 
 
 class HealthStatus(Enum):
@@ -183,7 +186,10 @@ class Roller(HubEntity):
             bytes.fromhex("0000000000000101")
             + bytes.fromhex("0600")
             + utils.pack_int(int(self.id), 6)
-            + bytes.fromhex("410201000E4202010004")
+            + utils.encode_tlv(TLVCode.READ_COUNT, bytes([HEALTH_REGISTER_COUNT]))
+            + utils.encode_tlv(
+                TLVCode.READ_ADDRESS, bytes([HEALTH_REGISTER_ADDRESS])
+            )
             + bytes.fromhex("ff")
         )
         self._health_event.clear()
