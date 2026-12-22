@@ -13,6 +13,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 - Battery percent is modelled on a 3-cell Li-ion open-circuit discharge curve (previously a linear 9.45-12.375 V mapping)
+- The command sequence counter increments per message and wraps to 1 (never 0)
 
 ### Fixed
 - Inbound message checksums are now validated (corrupt frames are rejected instead of parsed)

@@ -779,7 +779,23 @@ class TestHubSendCommand:
             b"\x00" * 7,
         )
         assert hub._pending_sn == 65534
-        assert hub.sequence == 0
+        assert hub.sequence == 65535
+
+    @pytest.mark.asyncio
+    async def test_sequence_wraps_to_one(self, hub, mock_transport):
+        hub.running = True
+        hub.handshake.set()
+        hub.sequence = 65535
+        mock_transport.send = MagicMock(
+            side_effect=lambda buffer: hub.rec_message(b"")
+        )
+        await hub.send_command(
+            CommandType.GET_HUB_INFO.to_bytes(4, "big"),
+            bytes.fromhex("F000"),
+            b"\x00" * 7,
+        )
+        assert hub._pending_sn == 65535
+        assert hub.sequence == 1
 
 
 class TestHubRunStop:

@@ -833,7 +833,9 @@ class Hub(CallbackMixin):
             self._pending_sn = request_sn
             data = message_type + utils.pack_int(request_sn, 2) + message
             checksum = bytes([sum(data) & 0xFF])
-            self.sequence = (request_sn + 2) & 0xFFFF
+            self.sequence = request_sn + 1
+            if self.sequence > 0xFFFF:
+                self.sequence = 1
             command_header = const.HEADER + command + bytes.fromhex("05") + self.topic
             length = len(data) + 1
             buffer = command_header + utils.pack_int(length, 2) + data + checksum
