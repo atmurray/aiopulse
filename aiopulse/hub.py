@@ -21,6 +21,10 @@ ACK_TIMEOUT = 3.0
 ACK_RETRIES = 3
 ACK_RETRY_BACKOFF = 0.5
 KEEPALIVE_INTERVAL = 30.0
+HEALTH_RESPONSE_TIMEOUT = 90.0
+HEALTH_INTERVAL = 3600
+HEALTH_RETRY_MIN = 30
+HEALTH_RETRY_MAX = 3600
 
 
 class Hub(CallbackMixin):
@@ -34,6 +38,10 @@ class Hub(CallbackMixin):
         ack_retries: int = ACK_RETRIES,
         ack_retry_backoff: float = ACK_RETRY_BACKOFF,
         keepalive_interval: float = KEEPALIVE_INTERVAL,
+        health_response_timeout: float = HEALTH_RESPONSE_TIMEOUT,
+        health_interval: int = HEALTH_INTERVAL,
+        health_retry_min: int = HEALTH_RETRY_MIN,
+        health_retry_max: int = HEALTH_RETRY_MAX,
     ) -> None:
         """Init the hub."""
         super().__init__()
@@ -53,6 +61,10 @@ class Hub(CallbackMixin):
         self.ack_retries = ack_retries
         self.ack_retry_backoff = ack_retry_backoff
         self.keepalive_interval = keepalive_interval
+        self.health_response_timeout = health_response_timeout
+        self.health_interval = health_interval
+        self.health_retry_min = health_retry_min
+        self.health_retry_max = health_retry_max
         self.handshake: asyncio.Event = asyncio.Event()
         self.command_lock: asyncio.Lock = asyncio.Lock()
         self._ack_event: asyncio.Event = asyncio.Event()

@@ -17,12 +17,6 @@ if TYPE_CHECKING:
 
 _LOGGER = logging.getLogger(__name__)
 
-HEALTH_ACK_TIMEOUT = 2.0
-HEALTH_RESPONSE_TIMEOUT = 90.0
-HEALTH_INTERVAL = 3600
-HEALTH_RETRY_MIN = 30
-HEALTH_RETRY_MAX = 3600
-
 
 class HealthStatus(Enum):
     """Result of a roller health check."""
@@ -80,12 +74,12 @@ class Roller(HubEntity):
                 status = await self.get_health()
                 if status is HealthStatus.OK:
                     consecutive_failures = 0
-                    delay = HEALTH_INTERVAL
+                    delay = self.hub.health_interval
                 else:
                     consecutive_failures += 1
                     delay = min(
-                        HEALTH_RETRY_MIN * 2 ** (consecutive_failures - 1),
-                        HEALTH_RETRY_MAX,
+                        self.hub.health_retry_min * 2 ** (consecutive_failures - 1),
+                        self.hub.health_retry_max,
                     )
                     _LOGGER.debug(
                         f"{self.hub.host}:{self.name}: next health check in "
@@ -199,12 +193,17 @@ class Roller(HubEntity):
                 CommandType.GET_HEALTH.to_bytes(4, "big"),
                 bytes.fromhex("2A01"),
                 message,
-                timeout=HEALTH_ACK_TIMEOUT,
                 retries=1,
                 label=(
                     f"{self.name}: sending health check for "
                     f"roller {self.id} (check #{check_seq})"
                 ),
+            )
+        except TimeoutError:
+            request_sn = self.hub._pending_sn
+            _LOGGER.debug(
+                f"{self.hub.host}:{self.name}: health check ack timed out for "
+                f"roller {self.id} (check #{check_seq}), awaiting response"
             )
         except Exception as inst:
             _LOGGER.warning(
@@ -214,7 +213,7 @@ class Roller(HubEntity):
             return HealthStatus.FAILED
         expected_sn = ((request_sn + 1) & 0xFFFF) or 1
         loop = asyncio.get_running_loop()
-        deadline = loop.time() + HEALTH_RESPONSE_TIMEOUT
+        deadline = loop.time() + self.hub.health_response_timeout
         while True:
             remaining = deadline - loop.time()
             if remaining <= 0:

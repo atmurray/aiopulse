@@ -39,6 +39,7 @@ class TestRoller:
     @pytest.fixture
     def roller(self, hub_mock):
         hub_mock.command_lock = asyncio.Lock()
+        hub_mock.health_response_timeout = 90.0
         r = Roller(hub_mock, 123)
         r.health_task = MagicMock()
         yield r
@@ -163,8 +164,8 @@ class TestRoller:
     @pytest.mark.asyncio
     async def test_get_health_no_response(self, roller):
         roller.hub.send_command = AsyncMock(return_value=4)
-        with patch("aiopulse.roller.HEALTH_RESPONSE_TIMEOUT", 0.01):
-            status = await roller.get_health()
+        roller.hub.health_response_timeout = 0.01
+        status = await roller.get_health()
         assert status is HealthStatus.NO_RESPONSE
 
     def test_health_updated_sets_event(self, roller):
@@ -275,11 +276,11 @@ class TestRollerHealthIntegration:
 
         mock_transport.send = MagicMock(side_effect=on_send)
 
-        with patch("aiopulse.roller.HEALTH_RESPONSE_TIMEOUT", 1.0):
-            results = await asyncio.wait_for(
-                asyncio.gather(roller1.get_health(), roller2.get_health()),
-                timeout=5.0,
-            )
+        hub.health_response_timeout = 1.0
+        results = await asyncio.wait_for(
+            asyncio.gather(roller1.get_health(), roller2.get_health()),
+            timeout=5.0,
+        )
         assert results == [HealthStatus.OK, HealthStatus.OK]
         assert timeline == ["send1", "ack1", "send2", "ack2", "resp1", "resp2"]
 
@@ -311,12 +312,12 @@ class TestRollerHealthIntegration:
 
         mock_transport.send = MagicMock(side_effect=on_send)
 
+        hub.health_response_timeout = 1.0
         with caplog.at_level(logging.INFO):
-            with patch("aiopulse.roller.HEALTH_RESPONSE_TIMEOUT", 1.0):
-                await asyncio.wait_for(
-                    asyncio.gather(roller1.get_health(), roller2.get_health()),
-                    timeout=5.0,
-                )
+            await asyncio.wait_for(
+                asyncio.gather(roller1.get_health(), roller2.get_health()),
+                timeout=5.0,
+            )
 
         seq = [
             "send" if "sending health check" in record.message else "ack"
@@ -356,8 +357,8 @@ class TestRollerHealthIntegration:
 
         mock_transport.send = MagicMock(side_effect=on_send)
 
-        with patch("aiopulse.roller.HEALTH_RESPONSE_TIMEOUT", 1.0):
-            status = await roller.get_health()
+        hub.health_response_timeout = 1.0
+        status = await roller.get_health()
         assert status is HealthStatus.OK
         assert timeline == ["stale", "fresh"]
 
@@ -381,8 +382,32 @@ class TestRollerHealthIntegration:
 
         mock_transport.send = MagicMock(side_effect=on_send)
 
-        with patch("aiopulse.roller.HEALTH_RESPONSE_TIMEOUT", 1.0):
-            status = await roller.get_health()
+        hub.health_response_timeout = 1.0
+        status = await roller.get_health()
+        assert status is HealthStatus.OK
+
+    @pytest.mark.asyncio
+    async def test_ack_timeout_still_waits_for_response(self, hub, mock_transport):
+        roller = Roller(hub, 123)
+        hub.rollers[roller.id] = roller
+        hub.running = True
+        hub.handshake.set()
+        hub.ack_timeout = 0.01
+        hub.health_response_timeout = 1.0
+
+        loop = asyncio.get_running_loop()
+
+        def on_send(buffer: bytes) -> None:
+            request_sn = hub._pending_sn
+            loop.call_later(
+                0.15,
+                hub.response_rollerhealth,
+                build_health_response(123, (request_sn + 1) & 0xFFFF),
+            )
+
+        mock_transport.send = MagicMock(side_effect=on_send)
+
+        status = await roller.get_health()
         assert status is HealthStatus.OK
 
 class TestRollerHealthUpdater:
@@ -392,6 +417,9 @@ class TestRollerHealthUpdater:
         hub_mock.host = "192.168.1.100"
         hub_mock.command_lock = asyncio.Lock()
         hub_mock._schedule_callback = MagicMock(return_value=MagicMock())
+        hub_mock.health_interval = 3600
+        hub_mock.health_retry_min = 30
+        hub_mock.health_retry_max = 3600
         r = Roller(hub_mock, 123)
         r.health_task = MagicMock()
         yield r
@@ -475,5 +503,6 @@ class TestPackageExports:
 
         assert aiopulse.HealthStatus is HealthStatus
         assert "HealthStatus" in aiopulse.__all__
+
 
 

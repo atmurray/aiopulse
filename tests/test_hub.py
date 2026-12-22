@@ -1084,6 +1084,10 @@ class TestHubConfig:
         assert hub.ack_retries == 3
         assert hub.ack_retry_backoff == 0.5
         assert hub.keepalive_interval == 30.0
+        assert hub.health_response_timeout == 90.0
+        assert hub.health_interval == 3600
+        assert hub.health_retry_min == 30
+        assert hub.health_retry_max == 3600
 
     @pytest.mark.asyncio
     async def test_init_kwargs_override(self):
@@ -1093,11 +1097,19 @@ class TestHubConfig:
             ack_retries=7,
             ack_retry_backoff=1.5,
             keepalive_interval=60.0,
+            health_response_timeout=120.0,
+            health_interval=1800,
+            health_retry_min=60,
+            health_retry_max=1800,
         )
         assert hub.ack_timeout == 5.0
         assert hub.ack_retries == 7
         assert hub.ack_retry_backoff == 1.5
         assert hub.keepalive_interval == 60.0
+        assert hub.health_response_timeout == 120.0
+        assert hub.health_interval == 1800
+        assert hub.health_retry_min == 60
+        assert hub.health_retry_max == 1800
 
     @pytest.mark.asyncio
     async def test_runtime_reconfiguration(self, hub, mock_transport):
