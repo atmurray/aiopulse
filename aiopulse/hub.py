@@ -21,7 +21,7 @@ ACK_TIMEOUT = 3.0
 ACK_RETRIES = 3
 ACK_RETRY_BACKOFF = 0.5
 KEEPALIVE_INTERVAL = 30.0
-HEALTH_RESPONSE_TIMEOUT = 90.0
+HEALTH_RESPONSE_TIMEOUT = 3.0
 HEALTH_INTERVAL = 3600
 HEALTH_RETRY_MIN = 30
 HEALTH_RETRY_MAX = 3600
@@ -476,9 +476,7 @@ class Hub(CallbackMixin):
             ):
                 entries[-1][code] = value
             else:
-                _LOGGER.debug(
-                    f"{self.host}: roller record 0x{code:04x}: {value.hex()}"
-                )
+                _LOGGER.debug(f"{self.host}: roller record 0x{code:04x}: {value.hex()}")
         for entry in entries:
             if TLVCode.ROLLER_ID not in entry:
                 continue
@@ -920,7 +918,7 @@ class Hub(CallbackMixin):
             self._ack_event.clear()
             for _attempt in range(retries):
                 if label:
-                    _LOGGER.info(f"{self.host}:{label}")
+                    _LOGGER.info(f"{self.host}: {label}")
                 _LOGGER.debug(f"{self.host}: Sending buffer {buffer.hex()}")
                 self.protocol.send(buffer)
                 try:

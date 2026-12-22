@@ -13,6 +13,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Health responses are matched to their request by the echoed sequence number; a late answer to a previous request no longer satisfies the next check
 
 ### Changed
+- The health response window default is now 3 seconds (a dropped answer is recovered by the retry/backoff instead of stalling the single-flight check queue)
 - All inbound message handlers parse TLV records (behavior preserving)
 - Health requests and responses are built and parsed as TLV records (behavior preserving)
 - Retries pause `ack_retry_backoff` between attempts instead of hammering immediately

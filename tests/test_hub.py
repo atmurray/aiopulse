@@ -6,6 +6,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import pytest
 
 import aiopulse.const as const
+import aiopulse.hub as hub_module
 import aiopulse.transport
 import aiopulse.utils as utils
 from aiopulse.const import CommandType, ResponseType, TLVCode
@@ -1047,14 +1048,14 @@ class TestGetResponseReassembly:
 
 class TestHubConfig:
     def test_defaults_match_constants(self, hub):
-        assert hub.ack_timeout == 3.0
-        assert hub.ack_retries == 3
-        assert hub.ack_retry_backoff == 0.5
-        assert hub.keepalive_interval == 30.0
-        assert hub.health_response_timeout == 90.0
-        assert hub.health_interval == 3600
-        assert hub.health_retry_min == 30
-        assert hub.health_retry_max == 3600
+        assert hub.ack_timeout == hub_module.ACK_TIMEOUT
+        assert hub.ack_retries == hub_module.ACK_RETRIES
+        assert hub.ack_retry_backoff == hub_module.ACK_RETRY_BACKOFF
+        assert hub.keepalive_interval == hub_module.KEEPALIVE_INTERVAL
+        assert hub.health_response_timeout == hub_module.HEALTH_RESPONSE_TIMEOUT
+        assert hub.health_interval == hub_module.HEALTH_INTERVAL
+        assert hub.health_retry_min == hub_module.HEALTH_RETRY_MIN
+        assert hub.health_retry_max == hub_module.HEALTH_RETRY_MAX
 
     @pytest.mark.asyncio
     async def test_init_kwargs_override(self):
