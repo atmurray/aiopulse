@@ -412,7 +412,7 @@ class TestRollerHealthIntegration:
 
 class TestRollerHealthUpdater:
     @pytest.fixture
-    def roller(self):
+    def roller(self, monkeypatch):
         hub_mock = MagicMock()
         hub_mock.host = "192.168.1.100"
         hub_mock.command_lock = asyncio.Lock()
@@ -422,6 +422,7 @@ class TestRollerHealthUpdater:
         hub_mock.health_retry_max = 3600
         hub_mock.update_complete = asyncio.Event()
         hub_mock.update_complete.set()
+        monkeypatch.setattr("aiopulse.roller.HEALTH_START_SETTLE", 0.0)
         r = Roller(hub_mock, 123)
         r.health_task = MagicMock()
         yield r
@@ -439,8 +440,9 @@ class TestRollerHealthUpdater:
         task = asyncio.create_task(roller.health_updater())
         await asyncio.sleep(0.01)
         assert calls == []
-        roller.hub.update_complete.set()
-        await asyncio.sleep(0.01)
+        with patch("aiopulse.roller.HEALTH_START_SETTLE", 0.01):
+            roller.hub.update_complete.set()
+            await asyncio.sleep(0.05)
         assert len(calls) == 1
         task.cancel()
         try:
@@ -521,12 +523,38 @@ class TestRollerHealthUpdater:
         assert any("health updater stopped" in r.message for r in caplog.records)
 
 
+    @pytest.mark.asyncio
+    async def test_health_updater_settles_after_stream(self, roller):
+        roller.hub.update_complete.clear()
+        calls = []
+
+        async def record():
+            calls.append(1)
+            raise asyncio.CancelledError
+
+        roller.get_health = record
+        task = asyncio.create_task(roller.health_updater())
+        await asyncio.sleep(0.01)
+        assert calls == []
+        with patch("aiopulse.roller.HEALTH_START_SETTLE", 0.2):
+            roller.hub.update_complete.set()
+            await asyncio.sleep(0.02)
+            assert calls == []
+            await asyncio.sleep(0.3)
+        assert len(calls) == 1
+        task.cancel()
+        try:
+            await task
+        except asyncio.CancelledError:
+            pass
+
 class TestPackageExports:
     def test_health_status_exported_from_package_root(self):
         import aiopulse
 
         assert aiopulse.HealthStatus is HealthStatus
         assert "HealthStatus" in aiopulse.__all__
+
 
 
 

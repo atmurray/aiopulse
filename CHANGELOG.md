@@ -21,6 +21,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The command sequence counter increments per message and wraps to 1 (never 0)
 
 ### Fixed
+- The first health check now settles briefly after the hub's update stream before querying (the hub drops answers to queries that race its stream)
 - Concurrent disconnects collapse into one (previously a stopping hub and the run loop could both log and close at once)
 - Stopping a hub now cancels its rollers' health updaters (previously they leaked and kept polling as zombies after reconnect)
 - Initial health checks now wait for the hub's connect-time update stream to finish instead of racing it (the hub drops requests sent mid-stream)

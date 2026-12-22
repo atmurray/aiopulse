@@ -20,6 +20,7 @@ _LOGGER = logging.getLogger(__name__)
 HEALTH_REGISTER_ADDRESS = 4
 HEALTH_REGISTER_COUNT = 14
 UPDATE_GATE_TIMEOUT = 60.0
+HEALTH_START_SETTLE = 5.0
 
 
 class HealthStatus(Enum):
@@ -78,6 +79,8 @@ class Roller(HubEntity):
             )
         except TimeoutError:
             pass
+        if HEALTH_START_SETTLE > 0:
+            await asyncio.sleep(HEALTH_START_SETTLE)
         consecutive_failures = 0
         try:
             while True:
