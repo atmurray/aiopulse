@@ -1214,3 +1214,14 @@ class TestHubConfig:
         await hub.stop()
         task.cancel.assert_called_once()
         assert hub.rollers == {}
+
+    @pytest.mark.asyncio
+    async def test_disconnect_concurrent_calls_close_once(self, hub, mock_transport):
+        hub.handshake.set()
+
+        async def slow_close():
+            await asyncio.sleep(0.05)
+
+        mock_transport.close = AsyncMock(side_effect=slow_close)
+        await asyncio.gather(hub.disconnect(), hub.disconnect())
+        assert mock_transport.close.await_count == 1

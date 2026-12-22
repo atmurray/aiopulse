@@ -69,6 +69,7 @@ class Hub(CallbackMixin):
         self.command_lock: asyncio.Lock = asyncio.Lock()
         self._ack_event: asyncio.Event = asyncio.Event()
         self.update_complete: asyncio.Event = asyncio.Event()
+        self._disconnecting: bool = False
         self._recv_buffer: bytes = b""
         self.response_task: asyncio.Task[None] | None = None
         self.running: bool = False
@@ -292,12 +293,21 @@ class Hub(CallbackMixin):
         return True
 
     async def disconnect(self) -> None:
-        """Disconnect from the hub."""
-        _LOGGER.debug(f"{self.host}: Disconnecting")
-        await self.protocol.close()
-        self._recv_buffer = b""
-        self.handshake.clear()
-        _LOGGER.info(f"{self.host}: Disconnected")
+        """Disconnect from the hub.
+
+        Concurrent calls collapse into a single disconnect.
+        """
+        if self._disconnecting:
+            return
+        self._disconnecting = True
+        try:
+            _LOGGER.debug(f"{self.host}: Disconnecting")
+            await self.protocol.close()
+            self._recv_buffer = b""
+            self.handshake.clear()
+            _LOGGER.info(f"{self.host}: Disconnected")
+        finally:
+            self._disconnecting = False
 
     async def get_response(self, target_response: bytes | None = None) -> bytes:
         """Get the next complete response frame from the hub.
