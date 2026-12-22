@@ -966,6 +966,9 @@ class Hub(CallbackMixin):
             _LOGGER.warning(f"{self.host}: Already stopped")
             return
         _LOGGER.debug(f"{self.host}: Stopping")
+        for roller in self.rollers.values():
+            if roller.health_task:
+                roller.health_task.cancel()
         self.rooms.clear()
         self.scenes.clear()
         self.timers.clear()

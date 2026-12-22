@@ -1203,3 +1203,14 @@ class TestHubConfig:
         assert timer.name == "Timer1"
         assert timer.state == 1
         assert timer.entity is roller_mock
+
+    @pytest.mark.asyncio
+    async def test_stop_cancels_health_updaters(self, hub):
+        hub.running = True
+        task = MagicMock()
+        roller = MagicMock()
+        roller.health_task = task
+        hub.rollers[1] = roller
+        await hub.stop()
+        task.cancel.assert_called_once()
+        assert hub.rollers == {}
