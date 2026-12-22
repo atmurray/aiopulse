@@ -351,16 +351,21 @@ class Hub(CallbackMixin):
                 f"Hub info message too short: {len(message)} bytes",
                 response=message,
             )
-        ptr = 10
-        self.firmware_name, ptr = utils.unpack_string(message, ptr)
-        ptr += 2
-        _, ptr = utils.unpack_string(message, ptr)
-        ptr += 2
-        self.wifi_module, ptr = utils.unpack_string(message, ptr)
-        ptr += 2
-        self.mac_address, ptr = utils.unpack_string(message, ptr)
-        ptr += 2
-        self.ip_address, ptr = utils.unpack_string(message, ptr)
+        _, records = utils.parse_envelope(message)
+        fields = dict(records)
+        if TLVCode.HUB_FIRMWARE not in fields:
+            raise errors.InvalidResponseException(
+                f"Hub info missing firmware record: {len(message)} bytes",
+                response=message,
+            )
+        self.firmware_name = fields[TLVCode.HUB_FIRMWARE].decode("utf-8", "ignore")
+        self.wifi_module = fields.get(TLVCode.HUB_WIFI, b"").decode("utf-8", "ignore")
+        self.mac_address = fields.get(TLVCode.HUB_MAC, b"").decode("utf-8", "ignore")
+        self.ip_address = fields.get(TLVCode.HUB_IP, b"").decode("utf-8", "ignore")
+        if TLVCode.HUB_UNKNOWN in fields:
+            _LOGGER.debug(
+                f"{self.host}: hub record 0x0254: {fields[TLVCode.HUB_UNKNOWN].hex()}"
+            )
         _LOGGER.info(f"{self.host}: Hub info: {self}")
         self.notify_callback(const.UpdateType.info)
 
@@ -371,20 +376,18 @@ class Hub(CallbackMixin):
                 f"Roller updated message too short: {len(message)} bytes",
                 response=message,
             )
-        ptr = 2  # sequence?
-        ptr += 4
-        ptr += 2  # unknown field
-        ptr += 2  # unknown field
-        room_id, ptr = utils.unpack_bytes(message, ptr)
-        ptr += 4  # unknown field
-        roller_type, ptr = utils.unpack_int(message, ptr, 1)
-        ptr += 2  # unknown field
-        roller_name, ptr = utils.unpack_string(message, ptr)
-        ptr += 10  # unknown field
-        roller_id, ptr = utils.unpack_int(message, ptr, 6)
-        roller_percent, ptr = utils.unpack_roller_percent(message, ptr)
-        roller_flags, ptr = utils.unpack_int(message, ptr, 1)
-        ptr += 2  # checksum
+        _, records = utils.parse_envelope(message)
+        fields = dict(records)
+        if TLVCode.ROLLER_ID not in fields:
+            raise errors.InvalidResponseException(
+                f"Roller updated missing roller id: {len(message)} bytes",
+                response=message,
+            )
+        roller_id = utils.unpack_int(fields[TLVCode.ROLLER_ID], 0, 6)[0]
+        room_id = fields.get(TLVCode.ROOM_REF, b"")[:4]
+        roller_type = fields.get(TLVCode.TYPE, b"\x00")[0]
+        roller_name = fields.get(TLVCode.NAME, b"").decode("utf-8", "ignore")
+        roller_percent, roller_flags = utils.percent_from_records(records)
         if roller_id not in self.rollers:
             self.rollers[roller_id] = aiopulse.Roller(self, roller_id)
         roller = self.rollers[roller_id]
@@ -599,8 +602,9 @@ class Hub(CallbackMixin):
                 f"Auth info message too short: {len(message)} bytes",
                 response=message,
             )
-        ptr = 15
-        _, ptr = utils.unpack_string(message, ptr)
+        _, records = utils.parse_envelope(message)
+        for code, value in records:
+            _LOGGER.debug(f"{self.host}: auth record 0x{code:04x}: {value.hex()}")
 
     def response_position(self, message: bytes) -> None:
         """Receive change of roller position information."""
@@ -609,10 +613,15 @@ class Hub(CallbackMixin):
                 f"Position message too short: {len(message)} bytes",
                 response=message,
             )
-        ptr = 12
-        roller_id, ptr = utils.unpack_int(message, ptr, 6)
-        roller_percent, ptr = utils.unpack_roller_percent(message, ptr)
-        roller_flags, ptr = utils.unpack_int(message, ptr, 1)
+        _, records = utils.parse_envelope(message)
+        fields = dict(records)
+        if TLVCode.ROLLER_ID not in fields:
+            raise errors.InvalidResponseException(
+                f"Position message missing roller id: {len(message)} bytes",
+                response=message,
+            )
+        roller_id = utils.unpack_int(fields[TLVCode.ROLLER_ID], 0, 6)[0]
+        roller_percent, roller_flags = utils.percent_from_records(records)
         if roller_id in self.rollers:
             self.rollers[roller_id].closed_percent = roller_percent
             self.rollers[roller_id].flags = roller_flags
@@ -663,10 +672,16 @@ class Hub(CallbackMixin):
                 f"Discover message too short: {len(message)} bytes",
                 response=message,
             )
-        ptr = 0
-        _, ptr = utils.unpack_bytes(message, ptr, 10)
-        _, ptr = utils.unpack_bytes(message, ptr)
-        pass
+        _, records = utils.parse_envelope(message)
+        data = next(
+            (value for code, value in records if code == TLVCode.DISCOVER_DATA), None
+        )
+        if data is None:
+            raise errors.InvalidResponseException(
+                f"Discover message missing data record: {len(message)} bytes",
+                response=message,
+            )
+        _LOGGER.debug(f"{self.host}: discover data: {data.hex()}")
 
     class Receiver:
         """Wraps around a function that gets called for received messages."""

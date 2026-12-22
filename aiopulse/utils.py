@@ -71,28 +71,6 @@ def unpack_string(
     return (str_new.decode("utf-8", "ignore"), ptr_new)
 
 
-def unpack_roller_percent(buffer: bytes, ptr: int) -> tuple[int, int]:
-    """Unpack roller close percentage.
-
-    Args:
-        buffer: The bytes buffer to read from.
-        ptr: Current position in the buffer.
-
-    Returns:
-        Tuple of (percent, new_pointer).
-    """
-    ptr += 4
-    roller_state, ptr = unpack_bytes(buffer, ptr, 1)
-    ptr += 5  # unknown field
-    if roller_state == b"\x10":  # roller is open
-        ptr += 1  # unused percent field
-        return 0, ptr
-    elif roller_state == b"\x12":  # roller is closed
-        ptr += 1  # unused percent field
-        return 100, ptr
-    else:  # read roller percent
-        return unpack_int(buffer, ptr, 1)
-
 MAX_FRAME_LENGTH = 65535
 
 

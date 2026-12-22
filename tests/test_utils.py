@@ -3,8 +3,8 @@ from unittest.mock import patch
 
 import pytest
 
-from aiopulse.errors import InvalidResponseException
 from aiopulse.const import TLVCode
+from aiopulse.errors import InvalidResponseException
 from aiopulse.utils import (
     battery_from_voltage,
     decode_tlvs,
@@ -15,7 +15,6 @@ from aiopulse.utils import (
     percent_from_records,
     unpack_bytes,
     unpack_int,
-    unpack_roller_percent,
     unpack_string,
 )
 
@@ -112,28 +111,6 @@ class TestUnpackString:
         assert text == "ABC"
         assert ptr == 7
 
-
-class TestUnpackRollerPercent:
-    def test_roller_open(self):
-        # roller_state = b"\x10" means open
-        buffer = b"\x00\x00\x00\x00\x10\x00\x00\x00\x00\x00\x00"
-        percent, ptr = unpack_roller_percent(buffer, 0)
-        assert percent == 0
-        assert ptr == 11
-
-    def test_roller_closed(self):
-        # roller_state = b"\x12" means closed
-        buffer = b"\x00\x00\x00\x00\x12\x00\x00\x00\x00\x00\x00"
-        percent, ptr = unpack_roller_percent(buffer, 0)
-        assert percent == 100
-        assert ptr == 11
-
-    def test_roller_percent_value(self):
-        # roller_state = b"\x00" -> read percent byte
-        buffer = b"\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x32"
-        percent, ptr = unpack_roller_percent(buffer, 0)
-        assert percent == 50
-        assert ptr == 11
 
 class TestFrameLength:
     def test_single_block_frame(self):

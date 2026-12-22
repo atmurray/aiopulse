@@ -226,22 +226,15 @@ class TestHubGetResponse:
 
 class TestHubResponseHandlers:
     def test_response_hubinfo(self, hub):
-        message = (
-            b"\x00" * 10
-            + b"\x07\x00"
-            + b"Firm v1"
-            + b"\x00" * 2
-            + b"\x04\x00"
-            + b"Skip"
-            + b"\x00" * 2
-            + b"\x07\x00"
-            + b"ESP8266"
-            + b"\x00" * 2
-            + b"\x11\x00"
-            + b"AA:BB:CC:DD:EE:FF"
-            + b"\x00" * 2
-            + b"\x0e\x00"
-            + b"192.168.1.100"
+        message = build_message_body(
+            5,
+            [
+                (TLVCode.HUB_FIRMWARE, b"Firm v1"),
+                (TLVCode.HUB_UNKNOWN, b"Skip"),
+                (TLVCode.HUB_WIFI, b"ESP8266"),
+                (TLVCode.HUB_MAC, b"AA:BB:CC:DD:EE:FF"),
+                (TLVCode.HUB_IP, b"192.168.1.100"),
+            ],
         )
         hub.response_hubinfo(message)
         assert hub.firmware_name == "Firm v1"
@@ -249,25 +242,31 @@ class TestHubResponseHandlers:
         assert hub.mac_address == "AA:BB:CC:DD:EE:FF"
         assert hub.ip_address == "192.168.1.100"
 
+    def test_hubinfo_from_wire_bytes(self, hub):
+        body = bytes.fromhex(
+            "0300000000000000530208003030303030303339"
+            "54020800303430323030313355020800303048464c504231"
+            "56020c0041434346323346423737433057020a0031302e302e302e313131"
+        )
+        hub.response_hubinfo(body)
+        assert hub.firmware_name == "00000039"
+        assert hub.wifi_module == "00HFLPB1"
+        assert hub.mac_address == "ACCF23FB77C0"
+        assert hub.ip_address == "10.0.0.111"
+
     def test_response_roller_updated_new_roller(self, hub):
         hub.rooms[b"\x01\x00\x00\x00"] = MagicMock()
         hub.rooms[b"\x01\x00\x00\x00"].name = "Living Room"
-        message = (
-            b"\x00" * 10
-            + b"\x04\x00"
-            + b"\x01\x00\x00\x00"
-            + b"\x00" * 4
-            + b"\x01"
-            + b"\x00" * 2
-            + b"\x06\x00"
-            + b"Blind1"
-            + b"\x00" * 10
-            + b"\x01\x00\x00\x00\x00\x00"
-            + b"\x00\x00\x00\x00"
-            + b"\x12"
-            + b"\x00\x00\x00\x00\x00"
-            + b"\x00"
-            + b"\x00\x00"
+        message = build_message_body(
+            5,
+            [
+                (TLVCode.ROLLER_ID, utils.pack_int(1, 6)),
+                (TLVCode.ROOM_REF, b"\x01\x00\x00\x00" + b"\x00" * 4),
+                (TLVCode.TYPE, b"\x01"),
+                (TLVCode.NAME, b"Blind1"),
+                (TLVCode.MOVE_VALUE, b"\x12"),
+                (TLVCode.POSITION_BLOB, b"\x03\x00\x00"),
+            ],
         )
         hub.response_roller_updated(message)
         assert 1 in hub.rollers
@@ -282,22 +281,16 @@ class TestHubResponseHandlers:
         hub.rollers[1] = existing
         hub.rooms[b"\x02\x00\x00\x00"] = MagicMock()
         hub.rooms[b"\x02\x00\x00\x00"].name = "Kitchen"
-        message = (
-            b"\x00" * 10
-            + b"\x04\x00"
-            + b"\x02\x00\x00\x00"
-            + b"\x00" * 4
-            + b"\x02"
-            + b"\x00" * 2
-            + b"\x06\x00"
-            + b"Blind2"
-            + b"\x00" * 10
-            + b"\x01\x00\x00\x00\x00\x00"
-            + b"\x00\x00\x00\x00"
-            + b"\x10"
-            + b"\x00\x00\x00\x00\x00"
-            + b"\x00"
-            + b"\x00\x00"
+        message = build_message_body(
+            5,
+            [
+                (TLVCode.ROLLER_ID, utils.pack_int(1, 6)),
+                (TLVCode.ROOM_REF, b"\x02\x00\x00\x00" + b"\x00" * 4),
+                (TLVCode.TYPE, b"\x02"),
+                (TLVCode.NAME, b"Blind2"),
+                (TLVCode.MOVE_VALUE, b"\x10"),
+                (TLVCode.POSITION_BLOB, b"\x03\x00\x00"),
+            ],
         )
         hub.response_roller_updated(message)
 
@@ -411,20 +404,20 @@ class TestHubResponseHandlers:
         assert len(hub.timers) == 1
 
     def test_response_authinfo(self, hub):
-        message = b"\x00" * 15 + b"\x03\x00" + b"ABC"
+        message = build_message_body(5, [(TLVCode.NAME, b"ABC")])
         hub.response_authinfo(message)
 
     def test_response_position(self, hub):
         roller_mock = MagicMock()
         roller_mock.notify_callback = MagicMock()
         hub.rollers[1] = roller_mock
-        message = (
-            b"\x00" * 12
-            + b"\x01\x00\x00\x00\x00\x00"
-            + b"\x00\x00\x00\x00"
-            + b"\x12"
-            + b"\x00\x00\x00\x00\x00"
-            + b"\x00"
+        message = build_message_body(
+            5,
+            [
+                (TLVCode.ROLLER_ID, utils.pack_int(1, 6)),
+                (TLVCode.MOVE_VALUE, b"\x12"),
+                (TLVCode.POSITION_BLOB, b"\x03\x00\x00"),
+            ],
         )
         hub.response_position(message)
         assert roller_mock.closed_percent == 100

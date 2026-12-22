@@ -13,6 +13,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Health responses are matched to their request by the echoed sequence number; a late answer to a previous request no longer satisfies the next check
 
 ### Changed
+- All inbound message handlers parse TLV records (behavior preserving)
 - Health requests and responses are built and parsed as TLV records (behavior preserving)
 - Retries pause `ack_retry_backoff` between attempts instead of hammering immediately
 - A health check whose ack times out now waits for its data response instead of failing outright (the response is the success signal)
@@ -33,6 +34,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Deprecated `loop` parameter removal deferred to a future release (previously announced for 0.6.0)
 
 ### Removed
+- `utils.unpack_roller_percent` (superseded by record-based position decoding)
 - `Hub.send_healthcheck()` and `Hub.health_lock`, `Roller.health_lock` - replaced by a per-roller `asyncio.Event` response signal
 - `HealthStatus.SKIPPED` - health checks queue behind in-flight commands instead of skipping
 
