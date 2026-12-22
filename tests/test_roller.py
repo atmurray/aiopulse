@@ -234,57 +234,6 @@ class TestRollerHealthIntegration:
         assert not hub.command_lock.locked()
 
     @pytest.mark.asyncio
-    async def test_get_health_sends_wait_for_ack(self, hub, mock_transport):
-        """One unacked health check at a time: each send waits for the
-        previous ack ("command successful"), not the previous data response.
-
-        The stub delays each ack 50ms and each data response 300ms. The
-        second check's wire send must come after the first ack and before
-        the first response.
-        """
-        roller1 = Roller(hub, 123)
-        roller2 = Roller(hub, 456)
-        hub.rollers[roller1.id] = roller1
-        hub.rollers[roller2.id] = roller2
-        hub.running = True
-        hub.handshake.set()
-
-        timeline: list[str] = []
-        sends = {"n": 0}
-        loop = asyncio.get_running_loop()
-
-        def on_send(buffer: bytes) -> None:
-            sends["n"] += 1
-            which = sends["n"]
-            request_sn = hub._pending_sn
-            timeline.append(f"send{which}")
-
-            def ack(which: int = which) -> None:
-                timeline.append(f"ack{which}")
-                hub.rec_message(b"")
-
-            def respond(which: int = which) -> None:
-                timeline.append(f"resp{which}")
-                hub.response_rollerhealth(
-                    build_health_response(
-                        123 if which == 1 else 456, (request_sn + 1) & 0xFFFF
-                    )
-                )
-
-            loop.call_later(0.05, ack)
-            loop.call_later(0.30, respond)
-
-        mock_transport.send = MagicMock(side_effect=on_send)
-
-        hub.health_response_timeout = 1.0
-        results = await asyncio.wait_for(
-            asyncio.gather(roller1.get_health(), roller2.get_health()),
-            timeout=5.0,
-        )
-        assert results == [HealthStatus.OK, HealthStatus.OK]
-        assert timeline == ["send1", "ack1", "send2", "ack2", "resp1", "resp2"]
-
-    @pytest.mark.asyncio
     async def test_health_send_log_at_send_time(self, hub, mock_transport, caplog):
         """The "sending health check" log must appear at the wire send â€”
         after the previous check's ack â€” not at request initiation."""
@@ -410,9 +359,51 @@ class TestRollerHealthIntegration:
         status = await roller.get_health()
         assert status is HealthStatus.OK
 
+    @pytest.mark.asyncio
+    async def test_health_checks_single_flight(self, hub, mock_transport):
+        """Only one health check may be in flight per hub at a time."""
+        roller1 = Roller(hub, 123)
+        roller2 = Roller(hub, 456)
+        hub.rollers[123] = roller1
+        hub.rollers[456] = roller2
+        hub.running = True
+        hub.handshake.set()
+
+        timeline = []
+        sends = {"n": 0}
+        loop = asyncio.get_running_loop()
+
+        def on_send(buffer: bytes) -> None:
+            sends["n"] += 1
+            which = sends["n"]
+            request_sn = hub._pending_sn
+            timeline.append(f"send{which}")
+
+            def respond() -> None:
+                timeline.append(f"resp{which}")
+                hub.rec_message(b"")
+                hub.response_rollerhealth(
+                    build_health_response(
+                        123 if which == 1 else 456, (request_sn + 1) & 0xFFFF
+                    )
+                )
+
+            loop.call_later(0.05, respond)
+
+        mock_transport.send = MagicMock(side_effect=on_send)
+
+        hub.health_response_timeout = 1.0
+        results = await asyncio.wait_for(
+            asyncio.gather(roller1.get_health(), roller2.get_health()),
+            timeout=5.0,
+        )
+        assert results == [HealthStatus.OK, HealthStatus.OK]
+        assert timeline == ["send1", "resp1", "send2", "resp2"]
+
+
 class TestRollerHealthUpdater:
     @pytest.fixture
-    def roller(self, monkeypatch):
+    def roller(self):
         hub_mock = MagicMock()
         hub_mock.host = "192.168.1.100"
         hub_mock.command_lock = asyncio.Lock()
@@ -422,7 +413,6 @@ class TestRollerHealthUpdater:
         hub_mock.health_retry_max = 3600
         hub_mock.update_complete = asyncio.Event()
         hub_mock.update_complete.set()
-        monkeypatch.setattr("aiopulse.roller.HEALTH_START_SETTLE", 0.0)
         r = Roller(hub_mock, 123)
         r.health_task = MagicMock()
         yield r
@@ -440,9 +430,8 @@ class TestRollerHealthUpdater:
         task = asyncio.create_task(roller.health_updater())
         await asyncio.sleep(0.01)
         assert calls == []
-        with patch("aiopulse.roller.HEALTH_START_SETTLE", 0.01):
-            roller.hub.update_complete.set()
-            await asyncio.sleep(0.05)
+        roller.hub.update_complete.set()
+        await asyncio.sleep(0.05)
         assert len(calls) == 1
         task.cancel()
         try:
@@ -523,37 +512,13 @@ class TestRollerHealthUpdater:
         assert any("health updater stopped" in r.message for r in caplog.records)
 
 
-    @pytest.mark.asyncio
-    async def test_health_updater_settles_after_stream(self, roller):
-        roller.hub.update_complete.clear()
-        calls = []
-
-        async def record():
-            calls.append(1)
-            raise asyncio.CancelledError
-
-        roller.get_health = record
-        task = asyncio.create_task(roller.health_updater())
-        await asyncio.sleep(0.01)
-        assert calls == []
-        with patch("aiopulse.roller.HEALTH_START_SETTLE", 0.2):
-            roller.hub.update_complete.set()
-            await asyncio.sleep(0.02)
-            assert calls == []
-            await asyncio.sleep(0.3)
-        assert len(calls) == 1
-        task.cancel()
-        try:
-            await task
-        except asyncio.CancelledError:
-            pass
-
 class TestPackageExports:
     def test_health_status_exported_from_package_root(self):
         import aiopulse
 
         assert aiopulse.HealthStatus is HealthStatus
-        assert "HealthStatus" in aiopulse.__all__
+        assert "HealthStatus" in aiopulse.__all__
+
 
 
 

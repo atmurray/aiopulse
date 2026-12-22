@@ -69,6 +69,7 @@ class Hub(CallbackMixin):
         self.command_lock: asyncio.Lock = asyncio.Lock()
         self._ack_event: asyncio.Event = asyncio.Event()
         self.update_complete: asyncio.Event = asyncio.Event()
+        self.health_check_lock: asyncio.Lock = asyncio.Lock()
         self._disconnecting: bool = False
         self._recv_buffer: bytes = b""
         self.response_task: asyncio.Task[None] | None = None
