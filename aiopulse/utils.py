@@ -1,6 +1,7 @@
 """Serialisation / Deserialisation helpers."""
 from __future__ import annotations
 
+from aiopulse.const import TLVCode
 from aiopulse.errors import InvalidResponseException
 
 
@@ -221,3 +222,49 @@ def decode_tlvs(data: bytes) -> list[tuple[int, bytes]]:
         records.append((code, data[ptr : ptr + length]))
         i = ptr + length
     return records
+
+def parse_envelope(data: bytes) -> tuple[int, list[tuple[int, bytes]]]:
+    """Decode a message body into its sequence echo and records.
+
+    The body begins with an empty record whose code is the sequence
+    echo, followed by an empty MARKER record.
+
+    Args:
+        data: Message body bytes.
+
+    Returns:
+        Tuple of (sequence echo, remaining records).
+    """
+    records = decode_tlvs(data)
+    seq = 0
+    if records and records[0][1] == b"":
+        seq = records[0][0]
+        records = records[1:]
+    if records and records[0] == (TLVCode.MARKER, b""):
+        records = records[1:]
+    return seq, records
+
+
+def percent_from_records(records: list[tuple[int, bytes]]) -> tuple[int, int]:
+    """Extract (percent, flags) from move and position records.
+
+    Args:
+        records: Decoded message records.
+
+    Returns:
+        Tuple of (closed percent 0-100, flags byte).
+    """
+    move = next((value for code, value in records if code == TLVCode.MOVE_VALUE), None)
+    blob = next(
+        (value for code, value in records if code == TLVCode.POSITION_BLOB), None
+    )
+    if move == b"\x10":
+        percent = 0
+    elif move == b"\x12":
+        percent = 100
+    elif blob is not None and len(blob) >= 2:
+        percent = blob[1]
+    else:
+        percent = 0
+    flags = blob[2] if blob is not None and len(blob) >= 3 else 0
+    return percent, flags

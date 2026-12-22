@@ -68,3 +68,10 @@ def build_health_response(roller_id: int, response_sn: int) -> bytes:
         + utils.encode_tlv(TLVCode.READ_DATA, register)
         + b"\xff\x00"
     )
+
+def build_message_body(seq: int, records: list[tuple[int, bytes]]) -> bytes:
+    """Build a handler message body: seq record, marker, then records."""
+    body = utils.encode_tlv(seq, b"") + utils.encode_tlv(TLVCode.MARKER, b"")
+    for code, value in records:
+        body += utils.encode_tlv(code, value)
+    return body + b"\xff\x00"

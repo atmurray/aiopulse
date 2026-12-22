@@ -61,9 +61,33 @@ class ResponseType(IntEnum):
 class TLVCode(IntEnum):
     """TLV record codes used in message bodies."""
 
+    MARKER = 0x0000
+    DISCOVER_DATA = 0x000C
+    COUNT = 0x0010
+    NAME = 0x000E
+    TYPE = 0x000F
+    ROLLER_ID = 0x0101
+    ITEM_ID = 0x0102
+    MOVE_VALUE = 0x0103
+    POSITION_BLOB = 0x0104
+    ROOM_REF = 0x0200
+    SCENE_ID = 0x0210
+    SCENE_MODE = 0x0213
+    TIMER_STATE = 0x0221
+    TIMER_DAYS = 0x0222
+    SCENE_TAIL = 0x0252
+    TIMER_HOUR = 0x023B
+    TIMER_MINUTE = 0x023C
+    TIMER_TYPE = 0x023D
     READ_COUNT = 0x0241
     READ_ADDRESS = 0x0242
     READ_DATA = 0x0243
+    HUB_FIRMWARE = 0x0253
+    HUB_UNKNOWN = 0x0254
+    HUB_WIFI = 0x0255
+    HUB_MAC = 0x0256
+    HUB_IP = 0x0257
+    SERIAL = 0x0278
 
 
 HEADER = bytes.fromhex("00000003")
