@@ -1077,3 +1077,99 @@ class TestGetResponseReassembly:
         with pytest.raises(InvalidResponseException):
             await hub.get_response()
 
+
+class TestHubConfig:
+    def test_defaults_match_constants(self, hub):
+        assert hub.ack_timeout == 3.0
+        assert hub.ack_retries == 3
+        assert hub.ack_retry_backoff == 0.5
+        assert hub.keepalive_interval == 30.0
+
+    @pytest.mark.asyncio
+    async def test_init_kwargs_override(self):
+        hub = Hub(
+            host="192.168.1.100",
+            ack_timeout=5.0,
+            ack_retries=7,
+            ack_retry_backoff=1.5,
+            keepalive_interval=60.0,
+        )
+        assert hub.ack_timeout == 5.0
+        assert hub.ack_retries == 7
+        assert hub.ack_retry_backoff == 1.5
+        assert hub.keepalive_interval == 60.0
+
+    @pytest.mark.asyncio
+    async def test_runtime_reconfiguration(self, hub, mock_transport):
+        hub.running = True
+        hub.handshake.set()
+        hub.ack_timeout = 0.01
+        hub.ack_retries = 1
+        mock_transport.send = MagicMock()
+
+        with pytest.raises(TimeoutError):
+            await hub.send_command(
+                CommandType.GET_HUB_INFO.to_bytes(4, "big"),
+                bytes.fromhex("F000"),
+                b"\x00" * 7,
+            )
+        assert mock_transport.send.call_count == 1
+
+    @pytest.mark.asyncio
+    async def test_backoff_between_attempts(self, hub, mock_transport):
+        hub.running = True
+        hub.handshake.set()
+        hub.ack_timeout = 0.01
+        hub.ack_retries = 3
+        hub.ack_retry_backoff = 0.05
+        mock_transport.send = MagicMock()
+
+        with patch("asyncio.sleep", new_callable=AsyncMock) as mock_sleep:
+            with pytest.raises(TimeoutError):
+                await hub.send_command(
+                    CommandType.GET_HUB_INFO.to_bytes(4, "big"),
+                    bytes.fromhex("F000"),
+                    b"\x00" * 7,
+                )
+        assert mock_transport.send.call_count == 3
+        assert mock_sleep.await_count == 2
+        mock_sleep.assert_awaited_with(0.05)
+
+    @pytest.mark.asyncio
+    async def test_per_call_args_win(self, hub, mock_transport):
+        hub.running = True
+        hub.handshake.set()
+        hub.ack_retries = 5
+        mock_transport.send = MagicMock(
+            side_effect=lambda buffer: hub.rec_message(b"")
+        )
+        await hub.send_command(
+            CommandType.GET_HUB_INFO.to_bytes(4, "big"),
+            bytes.fromhex("F000"),
+            b"\x00" * 7,
+            timeout=1.0,
+            retries=1,
+        )
+        assert mock_transport.send.call_count == 1
+
+    @pytest.mark.asyncio
+    async def test_keepalive_interval_used(self, hub, mock_transport):
+        hub.running = True
+        hub.handshake.set()
+        hub.keepalive_interval = 0.05
+        mock_transport.send = MagicMock()
+
+        async def hang(*args, **kwargs):
+            await asyncio.Event().wait()
+
+        mock_transport.receive = AsyncMock(side_effect=hang)
+        task = asyncio.create_task(hub.response_parser())
+        await asyncio.sleep(0.2)
+        task.cancel()
+        try:
+            await task
+        except asyncio.CancelledError:
+            pass
+        mock_transport.send.assert_called_with(
+            const.HEADER + CommandType.PING.to_bytes(4, "big")
+        )

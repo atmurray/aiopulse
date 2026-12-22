@@ -17,6 +17,10 @@ from aiopulse.const import CommandType, ResponseType
 _LOGGER = logging.getLogger(__name__)
 
 HANDSHAKE_TIMEOUT = 30.0
+ACK_TIMEOUT = 3.0
+ACK_RETRIES = 3
+ACK_RETRY_BACKOFF = 0.5
+KEEPALIVE_INTERVAL = 30.0
 
 
 class Hub(CallbackMixin):
@@ -25,7 +29,11 @@ class Hub(CallbackMixin):
     def __init__(
         self,
         host: str | None = None,
-        loop: asyncio.events.AbstractEventLoop | None = None,
+        loop: asyncio.AbstractEventLoop | None = None,
+        ack_timeout: float = ACK_TIMEOUT,
+        ack_retries: int = ACK_RETRIES,
+        ack_retry_backoff: float = ACK_RETRY_BACKOFF,
+        keepalive_interval: float = KEEPALIVE_INTERVAL,
     ) -> None:
         """Init the hub."""
         super().__init__()
@@ -41,6 +49,10 @@ class Hub(CallbackMixin):
         self.topic: bytes = str.encode("Smart_Id1_y:")
         self.sequence: int = 4
         self._pending_sn: int = 0
+        self.ack_timeout = ack_timeout
+        self.ack_retries = ack_retries
+        self.ack_retry_backoff = ack_retry_backoff
+        self.keepalive_interval = keepalive_interval
         self.handshake: asyncio.Event = asyncio.Event()
         self.command_lock: asyncio.Lock = asyncio.Lock()
         self._ack_event: asyncio.Event = asyncio.Event()
@@ -766,7 +778,7 @@ class Hub(CallbackMixin):
         while self.handshake.is_set():
             """Only catch exceptions that can be recovered from without reconnecting"""
             try:
-                async with asyncio.timeout(30):
+                async with asyncio.timeout(self.keepalive_interval):
                     response = await self.get_response()
                 if len(response) > 0:
                     self.response_parse(response)
@@ -791,8 +803,8 @@ class Hub(CallbackMixin):
         command: bytes,
         message_type: bytes,
         message: bytes,
-        timeout: float = 3.0,
-        retries: int = 3,
+        timeout: float | None = None,
+        retries: int | None = None,
         label: str | None = None,
     ) -> int:
         """Send payload to the hub and wait for its acknowledgement.
@@ -807,8 +819,10 @@ class Hub(CallbackMixin):
             command: Command identifier bytes.
             message_type: Message type bytes.
             message: Message payload.
-            timeout: Seconds to wait for each acknowledgement.
-            retries: Maximum number of send attempts.
+            timeout: Seconds to wait for each acknowledgement; defaults to
+                the hub's `ack_timeout`.
+            retries: Maximum number of send attempts; defaults to the hub's
+                `ack_retries`.
             label: Description logged at the wire-send moment, once the
                 command has the wire (i.e. after any previous command's ack).
 
@@ -827,6 +841,11 @@ class Hub(CallbackMixin):
         except TimeoutError:
             _LOGGER.warning(f"{self.host}: Handshake not complete, command aborted")
             raise
+
+        if timeout is None:
+            timeout = self.ack_timeout
+        if retries is None:
+            retries = self.ack_retries
 
         async with self.command_lock:
             request_sn = self.sequence
@@ -851,6 +870,8 @@ class Hub(CallbackMixin):
                     return request_sn
                 except TimeoutError:
                     _LOGGER.warning(f"{self.host}: command timed out.")
+                if _attempt + 1 < retries:
+                    await asyncio.sleep(self.ack_retry_backoff)
             raise TimeoutError(
                 f"{self.host}: command timed out after {retries} attempts"
             )
