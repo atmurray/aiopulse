@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.7.0] - 2026-12-22
+
 ### Added
 - Per-hub send policy configuration: `ack_timeout`, `ack_retries`, `ack_retry_backoff`, `keepalive_interval`, `health_response_timeout`, `health_interval`, `health_retry_min`, `health_retry_max` (module constants as defaults, settable at init and at runtime)
 - `Roller.battery_voltage` exposes the measured pack voltage alongside the percent
