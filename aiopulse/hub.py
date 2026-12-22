@@ -675,6 +675,18 @@ class Hub(CallbackMixin):
                 )
                 raise errors.InvalidResponseException
 
+            data_start = 1 + len(self.topic) + 2
+            if len(message) > data_start + 1:
+                expected = sum(message[data_start:-1]) & 0xFF
+                if message[-1] != expected:
+                    _LOGGER.error(
+                        f"{self.host}: Message checksum mismatch: "
+                        f"got 0x{message[-1]:02x}, expected 0x{expected:02x}"
+                    )
+                    raise errors.InvalidResponseException(
+                        "Message checksum mismatch", response=message
+                    )
+
             ptr = 1 + len(self.topic)
             _, ptr = utils.unpack_int(message, ptr, 2)
             mtype = message[ptr : (ptr + 2)]

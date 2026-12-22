@@ -1,4 +1,4 @@
-import asyncio
+﻿import asyncio
 import logging
 import warnings
 from unittest.mock import AsyncMock, MagicMock, patch
@@ -562,13 +562,23 @@ class TestHubRecMessage:
 
     def test_rec_message_known_type(self, hub):
         message = (
-            b"\x06" + hub.topic + b"\x00\x00" + bytes.fromhex("0d00") + b"\x00" * 4
+            b"\x06"
+            + hub.topic
+            + b"\x00\x00"
+            + bytes.fromhex("0d00")
+            + b"\x00" * 3
+            + b"\x0d"
         )
         hub.rec_message(message)
 
     def test_rec_message_unknown_type(self, hub):
         message = (
-            b"\x06" + hub.topic + b"\x00\x00" + bytes.fromhex("ffff") + b"\x00" * 4
+            b"\x06"
+            + hub.topic
+            + b"\x00\x00"
+            + bytes.fromhex("ffff")
+            + b"\x00" * 3
+            + b"\xfe"
         )
         hub.rec_message(message)
 
@@ -580,12 +590,26 @@ class TestHubRecMessage:
             + b"\x07\x00"
             + bytes.fromhex("4301")
             + b"\x05\x00"
-            + b"\x00" * 4
+            + b"\x00" * 3
+            + b"\x49"
         )
         with caplog.at_level(logging.DEBUG):
             hub.rec_message(message)
         assert any("response sn echo 5" in r.message for r in caplog.records)
 
+
+    def test_rec_message_checksum_mismatch_raises(self, hub):
+        message = (
+            b"\x06"
+            + hub.topic
+            + b"\x07\x00"
+            + bytes.fromhex("4301")
+            + b"\x05\x00"
+            + b"\x00" * 3
+            + b"\xff"
+        )
+        with pytest.raises(InvalidResponseException):
+            hub.rec_message(message)
 
 class TestHubResponseParse:
     def test_response_parse_ping(self, hub):
@@ -1036,3 +1060,4 @@ class TestGetResponseReassembly:
         mock_transport.receive = AsyncMock(return_value=b"\xff" * 8)
         with pytest.raises(InvalidResponseException):
             await hub.get_response()
+
