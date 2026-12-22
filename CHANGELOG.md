@@ -13,6 +13,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Health responses are matched to their request by the echoed sequence number; a late answer to a previous request no longer satisfies the next check
 
 ### Changed
+- The health response window default is now 3 seconds (a dropped answer is recovered by the retry/backoff instead of stalling the single-flight check queue)
+- All inbound message handlers parse TLV records (behavior preserving)
 - Health requests and responses are built and parsed as TLV records (behavior preserving)
 - Retries pause `ack_retry_backoff` between attempts instead of hammering immediately
 - A health check whose ack times out now waits for its data response instead of failing outright (the response is the success signal)
@@ -20,6 +22,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The command sequence counter increments per message and wraps to 1 (never 0)
 
 ### Fixed
+- Health checks are single-flight per hub: one query is in flight at a time so the hub's radio never has overlapping queries (colliding answers were dropping responses)
+- Concurrent disconnects collapse into one (previously a stopping hub and the run loop could both log and close at once)
+- Stopping a hub now cancels its rollers' health updaters (previously they leaked and kept polling as zombies after reconnect)
+- Initial health checks now wait for the hub's connect-time update stream to finish instead of racing it (the hub drops requests sent mid-stream)
 - Inbound message checksums are now validated (corrupt frames are rejected instead of parsed)
 - Health response matching now follows the sequence wrap rule (counter wrap yields 1, never 0)
 - Inbound frames split across TCP reads were discarded as protocol errors; frames are now reassembled and a closed connection is reported instead of spinning
@@ -33,6 +39,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Deprecated `loop` parameter removal deferred to a future release (previously announced for 0.6.0)
 
 ### Removed
+- `utils.unpack_roller_percent` (superseded by record-based position decoding)
 - `Hub.send_healthcheck()` and `Hub.health_lock`, `Roller.health_lock` - replaced by a per-roller `asyncio.Event` response signal
 - `HealthStatus.SKIPPED` - health checks queue behind in-flight commands instead of skipping
 

@@ -3,6 +3,7 @@ from unittest.mock import patch
 
 import pytest
 
+from aiopulse.const import TLVCode
 from aiopulse.errors import InvalidResponseException
 from aiopulse.utils import (
     battery_from_voltage,
@@ -10,9 +11,10 @@ from aiopulse.utils import (
     encode_tlv,
     frame_length,
     pack_int,
+    parse_envelope,
+    percent_from_records,
     unpack_bytes,
     unpack_int,
-    unpack_roller_percent,
     unpack_string,
 )
 
@@ -110,28 +112,6 @@ class TestUnpackString:
         assert ptr == 7
 
 
-class TestUnpackRollerPercent:
-    def test_roller_open(self):
-        # roller_state = b"\x10" means open
-        buffer = b"\x00\x00\x00\x00\x10\x00\x00\x00\x00\x00\x00"
-        percent, ptr = unpack_roller_percent(buffer, 0)
-        assert percent == 0
-        assert ptr == 11
-
-    def test_roller_closed(self):
-        # roller_state = b"\x12" means closed
-        buffer = b"\x00\x00\x00\x00\x12\x00\x00\x00\x00\x00\x00"
-        percent, ptr = unpack_roller_percent(buffer, 0)
-        assert percent == 100
-        assert ptr == 11
-
-    def test_roller_percent_value(self):
-        # roller_state = b"\x00" -> read percent byte
-        buffer = b"\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x32"
-        percent, ptr = unpack_roller_percent(buffer, 0)
-        assert percent == 50
-        assert ptr == 11
-
 class TestFrameLength:
     def test_single_block_frame(self):
         frame = bytes.fromhex("00000003") + b"\x05" + b"\x00" * 5
@@ -192,3 +172,36 @@ class TestTlv:
     def test_truncated_record_raises(self):
         with pytest.raises(InvalidResponseException):
             decode_tlvs(bytes.fromhex("41020a000e"))
+
+class TestParseEnvelope:
+    def test_extracts_seq_and_drops_marker(self):
+        body = (
+            encode_tlv(7, b"")
+            + encode_tlv(0x0000, b"")
+            + encode_tlv(TLVCode.ROLLER_ID, b"\x01" * 6)
+        )
+        seq, records = parse_envelope(body)
+        assert seq == 7
+        assert records == [(TLVCode.ROLLER_ID, b"\x01" * 6)]
+
+    def test_no_envelope_returns_all(self):
+        records = parse_envelope(encode_tlv(TLVCode.NAME, b"x"))
+        assert records == (0, [(TLVCode.NAME, b"x")])
+
+
+class TestPercentFromRecords:
+    def test_up_opcode_means_zero(self):
+        assert percent_from_records([(TLVCode.MOVE_VALUE, b"\x10")]) == (0, 0)
+
+    def test_down_opcode_means_full(self):
+        assert percent_from_records([(TLVCode.MOVE_VALUE, b"\x12")]) == (100, 0)
+
+    def test_blob_percent_and_flags(self):
+        records = [
+            (TLVCode.MOVE_VALUE, b"\x19"),
+            (TLVCode.POSITION_BLOB, b"\x03\x11\x7f"),
+        ]
+        assert percent_from_records(records) == (0x11, 0x7F)
+
+    def test_missing_records_default_zero(self):
+        assert percent_from_records([]) == (0, 0)

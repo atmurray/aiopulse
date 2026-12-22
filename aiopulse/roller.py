@@ -19,6 +19,7 @@ _LOGGER = logging.getLogger(__name__)
 
 HEALTH_REGISTER_ADDRESS = 4
 HEALTH_REGISTER_COUNT = 14
+UPDATE_GATE_TIMEOUT = 60.0
 
 
 class HealthStatus(Enum):
@@ -71,6 +72,12 @@ class Roller(HubEntity):
 
     async def health_updater(self) -> None:
         """Periodically update roller health until cancelled."""
+        try:
+            await asyncio.wait_for(
+                self.hub.update_complete.wait(), timeout=UPDATE_GATE_TIMEOUT
+            )
+        except TimeoutError:
+            pass
         consecutive_failures = 0
         try:
             while True:
@@ -177,9 +184,17 @@ class Roller(HubEntity):
     async def get_health(self) -> HealthStatus:
         """Request health information from the roller.
 
+        One health check is in flight per hub at a time: the hub's radio
+        cannot overlap queries, so checks queue behind each other.
+
         Returns:
             Outcome of the health check.
         """
+        async with self.hub.health_check_lock:
+            return await self._get_health()
+
+    async def _get_health(self) -> HealthStatus:
+        """Run one health check (caller holds the hub health lock)."""
         self._check_seq += 1
         check_seq = self._check_seq
         message = (

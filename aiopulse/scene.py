@@ -20,6 +20,7 @@ class Scene(HubEntity):
             scene_id: The unique scene identifier.
         """
         super().__init__(hub, scene_id)
+        self.mode: int | None = None
 
     def __str__(self) -> str:
         """Returns string representation of scene."""
